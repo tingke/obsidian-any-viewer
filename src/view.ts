@@ -20,8 +20,8 @@ export class AnyViewerFileView extends FileView {
   private pendingLocate?: ParsedFragment;
   /** In-document search (v0.6 M2) — recreated on every render. */
   private search?: SearchBarController;
-  /** File the current search bar belongs to; carries state across re-renders
-   *  of the same file only (v0.6.1 T7b). */
+  /** File the current search bar belongs to; carries state across same-file
+   *  re-renders only. */
   private searchPath?: string;
   /** HTML tab view mode (v0.6 T3.1) — session-scoped, embeds always start reading. */
   private htmlSourceMode = false;
@@ -132,11 +132,8 @@ export class AnyViewerFileView extends FileView {
         card: s.enableFallbackCard,
       }) ?? "card";
 
-    // Tear the previous search bar down BEFORE emptying the content: close()
-    // clears highlights and the pending debounce, so a stale query can no
-    // longer re-highlight the fresh stage after render (v0.6.1 T7a). Open
-    // state + query are carried across re-renders of the SAME file (language
-    // switch, reload — T7b) and re-applied once content exists.
+    // Close before emptying: a pending debounce would re-highlight the fresh
+    // stage with a stale query. Same-file re-renders carry query/open state.
     const prevSearch = this.search;
     const prevQuery = prevSearch?.getQuery() ?? "";
     const prevOpen = prevSearch?.isOpen() ?? false;
@@ -217,19 +214,15 @@ export class AnyViewerFileView extends FileView {
     if (stage && !stage.classList.contains("no-scroll")) stage.classList.add("fills");
     if (!stage || kind === "card") return;
 
-    // Re-apply carried search state only now that content exists, so the
-    // restored bar runs against the real DOM (same file re-renders only —
-    // v0.6.1 T7b).
+    // Restore carried search state once content exists (same file only).
     if (this.search && prevOpen && prevQuery && prevSearchPath === file.path) {
       this.search.setQuery(prevQuery);
       this.search.open();
     }
 
-    // Sheet tab switches rebuild the stage content: re-run an open search so
-    // marks and the counter never go stale (v0.6.1 T7c). Initial builds fire
-    // the event before this listener exists — nothing to re-run yet. Obsidian's
-    // registerDomEvent is typed for built-in event names only, so pair
-    // addEventListener with an explicit teardown.
+    // Re-run an open search when a sheet switch rebuilds the stage content.
+    // addEventListener (not registerDomEvent): custom names aren't in
+    // HTMLElementEventMap.
     if (kind === "sheet") {
       const onContentReplaced = () => {
         if (this.search?.isOpen()) this.search.rerun();

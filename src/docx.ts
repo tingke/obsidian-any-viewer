@@ -40,10 +40,7 @@ export async function renderDocx(
     renderEndnotes: true,
     useBase64URL: true,
   });
-  // Long parses can outlive the embed (timeout / note closed) — appending the
-  // finished document into a detached box is pure waste (same guard as the
-  // exceljs path in sheet.ts, v0.6.1 T4).
-  if (!box.isConnected) return;
+  // No isConnected bail-out: postprocessor fragments attach after the parse.
   if (opts?.heading) await applyDocxHeadingClip(box, opts.heading);
   applyDocxPageRange(box, opts?.pageRange);
 }

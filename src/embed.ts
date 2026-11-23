@@ -146,8 +146,11 @@ export async function renderFileInto(plugin: AnyViewerPlugin, host: HTMLElement,
 
   const loading = stage.createDiv({ cls: "any-viewer-loading", text: T.loading });
   stage.setAttribute("aria-busy", "true");
-  // Double-click anywhere on the embed content opens the file in a tab (locate mode).
+  // Double-click anywhere on the embed content opens the file in a tab (locate
+  // mode) — except while an HTML embed is in source mode: there double-click is
+  // word selection for copying, and used to spawn a stray tab (v0.6.1).
   stage.addEventListener("dblclick", () => {
+    if (stage.dataset.htmlSource === "1") return;
     void openFileWithFragment(app, file, frag);
   });
 
@@ -168,10 +171,7 @@ export async function renderFileInto(plugin: AnyViewerPlugin, host: HTMLElement,
     errBox.appendChild(buildFileCard(plugin, file, { headerShown: opts.showHeader !== false }));
     return;
   }
-  // Keep the spinner until the render itself resolves: readBinary is the cheap
-  // half — the heavy parse (exceljs / docx-preview, possibly queued behind
-  // other embeds) used to run against a blank stage with no feedback
-  // (v0.6.1 T6).
+  // Keep the spinner through the queued wait and the parse itself.
   loading.remove();
   stage.setAttribute("aria-busy", "false");
 }
@@ -318,13 +318,8 @@ export class EmbedRenderer {
       }
     }
 
-    // Cheap pre-filter: a src that explicitly names a natively-embedded
-    // extension (images/media/pdf/notes) can never be ours — skip BEFORE link
-    // resolution. The sweep re-runs on every DOM-mutation burst and used to
-    // resolve every picture embed through metadataCache each time, which is
-    // real overhead on image-heavy notes (v0.6.1 T2). Extension-less srcs
-    // (md notes, zip, …) keep the full path; the outcome is identical to the
-    // isNativeExt check that used to run after resolution.
+    // Native-type srcs (images/media/pdf) can never be ours — skip before
+    // link resolution; the sweep re-runs on every DOM-mutation burst.
     if (hasNativeExtension(src)) return;
 
     const app = this.plugin.app;

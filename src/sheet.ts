@@ -102,9 +102,9 @@ async function renderWithExcelJS(container: HTMLElement, data: ArrayBuffer, T: P
   const palette = await loadThemePalette(data);
   const wb: Workbook = new ExcelJS.Workbook();
   await wb.xlsx.load(data);
-  // Long parses can outlive the embed (timeout / note closed) — anything
-  // appended after the stage left the document is garbage, not content.
-  if (!container.isConnected) return;
+  // No isConnected bail-out: postprocessor fragments attach after the parse,
+  // and content built while detached becomes visible on reattach. A guard
+  // here silently emptied every embed processed in the detached phase.
   if (!wb.worksheets.length) {
     container.createDiv({ cls: "any-viewer-empty", text: T.emptyWorkbook ?? "(empty workbook)" });
     return;
@@ -125,16 +125,14 @@ async function renderWithExcelJS(container: HTMLElement, data: ArrayBuffer, T: P
   const tabBar = opts?.hideTabBar ? null : container.createDiv({ cls: "any-viewer-sheet-tabs", attr: { role: "tablist" } });
   const content = container.createDiv({ cls: "any-viewer-sheet-content" });
 
-  // Chunked rendering with a generation token: a rapid sheet switch bumps the
-  // token so in-flight batches of the previous sheet abandon instead of
-  // interleaving writes into the freshly emptied content (v0.6.1 T1).
+  // Generation token: a rapid sheet switch abandons in-flight batches of the
+  // previous sheet instead of interleaving writes into the emptied content.
   let generation = 0;
   const show = async (ws: Worksheet) => {
     const gen = ++generation;
     content.empty();
-    await renderWorksheetExcelJS(content, ws, palette, T, opts?.range, () => gen === generation && content.isConnected);
-    // Fired only after the sheet is fully built so a re-run search highlights
-    // the final DOM. Embeds have no search bar and simply ignore it (v0.6.1 T7).
+    await renderWorksheetExcelJS(content, ws, palette, T, opts?.range, () => gen === generation);
+    // Fired after the build so a re-run search sees the final DOM.
     content.dispatchEvent(new CustomEvent("any-viewer-content-replaced", { bubbles: true }));
   };
 
@@ -158,8 +156,7 @@ async function renderWithExcelJS(container: HTMLElement, data: ArrayBuffer, T: P
     btn.addEventListener("click", () => void activate(i));
   });
 
-  // Await the initial build so renderSheet resolves only once the active
-  // sheet's DOM is complete — locate (tr:nth-child) runs right after.
+  // Await the initial build: locate (tr:nth-child) runs right after renderSheet.
   await activate(activeIndex);
 }
 
@@ -328,10 +325,8 @@ function cellLink(cell: Cell): string | null {
   return null;
 }
 
-/**
- * One-frame yield with a timeout fallback: rAF never fires while the window
- * is hidden, and a stalled yield would block the shared render queue.
- */
+/** One-frame yield with a timeout fallback: rAF never fires while the window
+ *  is hidden, and a stalled yield would block the shared render queue. */
 function yieldFrame(): Promise<void> {
   return new Promise((resolve) => {
     let done = false;
@@ -346,13 +341,11 @@ function yieldFrame(): Promise<void> {
 }
 
 /**
- * Build the sheet table. The heavy half is the per-cell style/number-format
- * work: a full 2000×80 sheet used to block the main thread for seconds, so
- * cell filling runs in row batches with a frame yield between them (v0.6.1
- * T1). The cheap row skeleton (tr elements) is built up front so
- * `tr:nth-child` selectors (locate) stay valid while batches fill. `alive` —
- * when provided and returning false, the remaining batches are abandoned
- * (embed detached, sheet switched, note closed).
+ * Build the sheet table in row batches with a frame yield between them — a
+ * full 2000×80 sheet would otherwise block the main thread for seconds. The
+ * row skeleton is built up front so `tr:nth-child` selectors (locate) stay
+ * valid while batches fill. `alive` returning false abandons the remaining
+ * batches (sheet switched).
  */
 async function renderWorksheetExcelJS(content: HTMLElement, ws: Worksheet, palette: ThemePalette, T: Partial<Dict>, range?: CellRange, alive?: () => boolean): Promise<void> {
   // Effective bounds: a fragment range slices the sheet (inclusive ends,
@@ -423,8 +416,7 @@ async function renderWorksheetExcelJS(content: HTMLElement, ws: Worksheet, palet
     rows.set(r, tr);
   }
 
-  // ~3000 cells per batch keeps each synchronous slice short; row batches
-  // scale with the column count so narrow sheets yield rarely.
+  // ~3000 cells per batch keeps each synchronous slice short.
   const batchCols = Math.max(1, cEnd - cStart + 1);
   const batchRows = Math.max(10, Math.ceil(3000 / batchCols));
   for (let batchStart = rStart; batchStart <= rowCount; batchStart += batchRows) {
@@ -528,8 +520,7 @@ function renderWithSheetJS(container: HTMLElement, data: ArrayBuffer, emptyWorkb
       b.setAttribute("aria-selected", j === i ? "true" : "false");
     });
     show(names[i]);
-    // SheetJS builds synchronously, so firing here is "after the sheet is
-    // fully built" — same contract as the exceljs path (v0.6.1 T7).
+    // SheetJS builds synchronously — firing here is "after the build".
     content.dispatchEvent(new CustomEvent("any-viewer-content-replaced", { bubbles: true }));
   };
   buttons.forEach((btn, i) => {

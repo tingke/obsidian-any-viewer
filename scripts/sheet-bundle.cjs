@@ -104816,7 +104816,6 @@ async function renderWithExcelJS(container, data, T, opts) {
   const palette = await loadThemePalette(data);
   const wb = new ExcelJS.Workbook();
   await wb.xlsx.load(data);
-  if (!container.isConnected) return;
   if (!wb.worksheets.length) {
     container.createDiv({ cls: "any-viewer-empty", text: T.emptyWorkbook ?? "(empty workbook)" });
     return;
@@ -104837,7 +104836,7 @@ async function renderWithExcelJS(container, data, T, opts) {
   const show = async (ws) => {
     const gen = ++generation;
     content.empty();
-    await renderWorksheetExcelJS(content, ws, palette, T, opts?.range, () => gen === generation && content.isConnected);
+    await renderWorksheetExcelJS(content, ws, palette, T, opts?.range, () => gen === generation);
     content.dispatchEvent(new CustomEvent("any-viewer-content-replaced", { bubbles: true }));
   };
   const buttons = tabBar ? wb.worksheets.map(

@@ -31,17 +31,12 @@ export function isNativeExt(ext: string): boolean {
   return NATIVE_EXTS.has(ext.toLowerCase());
 }
 
-/**
- * True when `src` itself carries a natively-embedded extension (after the
- * last dot of its last path segment). Conservative: a src without an explicit
- * extension returns false and goes through full link resolution — only srcs
- * that literally name a native type are short-circuited, so the outcome is
- * identical to the isNativeExt check that used to run after resolution.
- */
+/** Native-embed test on the src text itself; extension-less srcs fall through
+ *  to full link resolution. Lets the embed sweep skip images and media. */
 export function hasNativeExtension(src: string): boolean {
   const lastSlash = Math.max(src.lastIndexOf("/"), src.lastIndexOf("\\"));
   const dot = src.lastIndexOf(".");
-  if (dot <= lastSlash) return false; // no dot in the final segment
+  if (dot <= lastSlash) return false;
   return NATIVE_EXTS.has(src.slice(dot + 1).toLowerCase());
 }
 
@@ -163,10 +158,8 @@ export function openFileExternally(plugin: AnyViewerPlugin, file: TFile): void {
  * applyFragment re-renders with the locate hint, because FileView offers no
  * way to hand state to a freshly created leaf view.
  *
- * Consecutive identical opens inside OPEN_DEDUP_WINDOW_MS collapse into one:
- * a double click on an embed title fires click+click+dblclick (title handler
- * + stage dblclick) and used to spawn up to three identical tabs (v0.6.1 T5).
- * Normal repeated clicks more than a window apart still open one tab each.
+ * Identical opens within OPEN_DEDUP_WINDOW_MS collapse into one — a double
+ * click fires click+click+dblclick and would otherwise open several tabs.
  */
 const OPEN_DEDUP_WINDOW_MS = 600;
 let lastFragmentOpen: { key: string; at: number } | null = null;
