@@ -12,6 +12,20 @@ function fakeEl(tag) {
     classes: new Set(),
     text: "",
     _listeners: {},
+    // real DOM: a freshly appended container is connected; the chunked sheet
+    // renderer checks this between batches (v0.6.1 T1)
+    isConnected: true,
+    classList: {
+      add(...cs) { cs.forEach((c) => el.classes.add(c)); },
+      remove(...cs) { cs.forEach((c) => el.classes.delete(c)); },
+      toggle(c, force) {
+        const has = el.classes.has(c);
+        const want = force === undefined ? !has : !!force;
+        if (want) el.classes.add(c); else el.classes.delete(c);
+        return want;
+      },
+      contains(c) { return el.classes.has(c); },
+    },
     addClass(c) { el.classes.add(c); },
     remove() {},
     empty() { el.children.length = 0; },
@@ -21,6 +35,9 @@ function fakeEl(tag) {
     querySelector() { return null; },
     querySelectorAll() { return []; },
     addEventListener(ev, fn) { (el._listeners[ev] ??= []).push(fn); },
+    // content-replaced notice after each sheet build (v0.6.1 T7c); the fake
+    // tree has no event propagation — swallow it
+    dispatchEvent() { return true; },
     createDiv(o) { const d = fakeEl("div"); if (o?.cls) d.classes.add(o.cls); if (o?.text) d.text = o.text; el.children.push(d); return d; },
     createEl(t, o) { const c = fakeEl(t); if (o?.cls) c.classes.add(o.cls); if (o?.text) c.text = o.text; if (o?.attr) Object.assign(c.attrs, o.attr); el.children.push(c); return c; },
   };

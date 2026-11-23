@@ -19,6 +19,16 @@
   parseFromString() { return { querySelector: () => null, querySelectorAll: () => [] }; }
 };
 (globalThis as any).requestAnimationFrame = (cb: any) => setTimeout(() => cb(0), 0);
+// DOM observers used at onload/register time (embed sweep, iframe sizing)
+(globalThis as any).MutationObserver ??= class {
+  observe() {}
+  disconnect() {}
+};
+(globalThis as any).ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
 
 const fakeApp = {
   workspace: {
@@ -28,6 +38,10 @@ const fakeApp = {
     activeEditor: null,
     getLeaf: () => ({ openFile: async () => {} }),
     detachLeavesOfType: () => {},
+    // Style Settings integration trigger (v0.6.0)
+    trigger: () => {},
+    getLeavesOfType: () => [],
+    getActiveViewOfType: () => null,
   },
   vault: {
     adapter: { getResourcePath: () => "app://x", getFullPath: (p: string) => p },

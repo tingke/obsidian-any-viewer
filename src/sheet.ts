@@ -122,12 +122,20 @@ async function renderWithExcelJS(container: HTMLElement, data: ArrayBuffer, T: P
   }
 
   // Fragment embeds scope to one region — no tab bar; bare embeds keep it.
-  const tabBar = opts?.hideTabBar ? null : container.createDiv({ cls: "any-viewer-sheet-tabs" });
+  const tabBar = opts?.hideTabBar ? null : container.createDiv({ cls: "any-viewer-sheet-tabs", attr: { role: "tablist" } });
   const content = container.createDiv({ cls: "any-viewer-sheet-content" });
 
-  const show = (ws: Worksheet) => {
+  // Chunked rendering with a generation token: a rapid sheet switch bumps the
+  // token so in-flight batches of the previous sheet abandon instead of
+  // interleaving writes into the freshly emptied content (v0.6.1 T1).
+  let generation = 0;
+  const show = async (ws: Worksheet) => {
+    const gen = ++generation;
     content.empty();
-    renderWorksheetExcelJS(content, ws, palette, T, opts?.range);
+    await renderWorksheetExcelJS(content, ws, palette, T, opts?.range, () => gen === generation && content.isConnected);
+    // Fired only after the sheet is fully built so a re-run search highlights
+    // the final DOM. Embeds have no search bar and simply ignore it (v0.6.1 T7).
+    content.dispatchEvent(new CustomEvent("any-viewer-content-replaced", { bubbles: true }));
   };
 
   const buttons = tabBar
@@ -139,18 +147,20 @@ async function renderWithExcelJS(container: HTMLElement, data: ArrayBuffer, T: P
         })
       )
     : [];
-  const activate = (i: number) => {
+  const activate = async (i: number) => {
     buttons.forEach((b, j) => {
       b.classList.toggle("is-active", j === i);
       b.setAttribute("aria-selected", j === i ? "true" : "false");
     });
-    show(wb.worksheets[i]);
+    await show(wb.worksheets[i]);
   };
   buttons.forEach((btn, i) => {
-    btn.addEventListener("click", () => activate(i));
+    btn.addEventListener("click", () => void activate(i));
   });
 
-  activate(activeIndex);
+  // Await the initial build so renderSheet resolves only once the active
+  // sheet's DOM is complete — locate (tr:nth-child) runs right after.
+  await activate(activeIndex);
 }
 
 function colToIndex(col: string): number {
@@ -318,7 +328,33 @@ function cellLink(cell: Cell): string | null {
   return null;
 }
 
-function renderWorksheetExcelJS(content: HTMLElement, ws: Worksheet, palette: ThemePalette, T: Partial<Dict>, range?: CellRange): void {
+/**
+ * One-frame yield with a timeout fallback: rAF never fires while the window
+ * is hidden, and a stalled yield would block the shared render queue.
+ */
+function yieldFrame(): Promise<void> {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      resolve();
+    };
+    window.requestAnimationFrame(finish);
+    window.setTimeout(finish, 60);
+  });
+}
+
+/**
+ * Build the sheet table. The heavy half is the per-cell style/number-format
+ * work: a full 2000×80 sheet used to block the main thread for seconds, so
+ * cell filling runs in row batches with a frame yield between them (v0.6.1
+ * T1). The cheap row skeleton (tr elements) is built up front so
+ * `tr:nth-child` selectors (locate) stay valid while batches fill. `alive` —
+ * when provided and returning false, the remaining batches are abandoned
+ * (embed detached, sheet switched, note closed).
+ */
+async function renderWorksheetExcelJS(content: HTMLElement, ws: Worksheet, palette: ThemePalette, T: Partial<Dict>, range?: CellRange, alive?: () => boolean): Promise<void> {
   // Effective bounds: a fragment range slices the sheet (inclusive ends,
   // still clamped by MAX_ROWS/MAX_COLS). ec === 0 → row form, all columns.
   const maxRows = Math.min(ws.rowCount ?? 0, MAX_ROWS);
@@ -387,32 +423,41 @@ function renderWorksheetExcelJS(content: HTMLElement, ws: Worksheet, palette: Th
     rows.set(r, tr);
   }
 
-  for (let r = rStart; r <= rowCount; r++) {
-    const tr = rows.get(r);
-    if (!tr) continue;
-    const row = ws.getRow(r);
-    for (let c = cStart; c <= colCount; c++) {
-      if (masterOf.has(`${r},${c}`)) continue; // covered by a merge
-      const cell: Cell | undefined = row?.getCell(c);
-      const td = tr.createEl("td");
-      const span = spanOf.get(`${r},${c}`);
-      if (span) {
-        if (span.colspan > 1) td.setAttribute("colspan", String(span.colspan));
-        if (span.rowspan > 1) td.setAttribute("rowspan", String(span.rowspan));
-      }
-      if (cell) {
-        const css = cellStyleCss(cell, palette);
-        if (css) td.setAttribute("style", css);
+  // ~3000 cells per batch keeps each synchronous slice short; row batches
+  // scale with the column count so narrow sheets yield rarely.
+  const batchCols = Math.max(1, cEnd - cStart + 1);
+  const batchRows = Math.max(10, Math.ceil(3000 / batchCols));
+  for (let batchStart = rStart; batchStart <= rowCount; batchStart += batchRows) {
+    if (alive && !alive()) return;
+    const batchEnd = Math.min(batchStart + batchRows - 1, rowCount);
+    for (let r = batchStart; r <= batchEnd; r++) {
+      const tr = rows.get(r);
+      if (!tr) continue;
+      const row = ws.getRow(r);
+      for (let c = cStart; c <= colCount; c++) {
+        if (masterOf.has(`${r},${c}`)) continue; // covered by a merge
+        const cell: Cell | undefined = row?.getCell(c);
+        const td = tr.createEl("td");
+        const span = spanOf.get(`${r},${c}`);
+        if (span) {
+          if (span.colspan > 1) td.setAttribute("colspan", String(span.colspan));
+          if (span.rowspan > 1) td.setAttribute("rowspan", String(span.rowspan));
+        }
+        if (cell) {
+          const css = cellStyleCss(cell, palette);
+          if (css) td.setAttribute("style", css);
 
-        const text = formatValue(cell.value, cell.numFmt);
-        const href = cellLink(cell);
-        if (href) {
-          td.createEl("a", { text, href, attr: { target: "_blank", rel: "noopener" } });
-        } else {
-          td.setText(text);
+          const text = formatValue(cell.value, cell.numFmt);
+          const href = cellLink(cell);
+          if (href) {
+            td.createEl("a", { text, href, attr: { target: "_blank", rel: "noopener" } });
+          } else {
+            td.setText(text);
+          }
         }
       }
     }
+    if (batchEnd < rowCount) await yieldFrame();
   }
 
   if (!range && ((ws.rowCount ?? 0) > MAX_ROWS || (ws.columnCount ?? 0) > MAX_COLS)) {
@@ -445,7 +490,7 @@ function renderWithSheetJS(container: HTMLElement, data: ArrayBuffer, emptyWorkb
   }
 
   // Fragment embeds scope to one region — no tab bar; bare embeds keep it.
-  const tabBar = opts?.hideTabBar ? null : container.createDiv({ cls: "any-viewer-sheet-tabs" });
+  const tabBar = opts?.hideTabBar ? null : container.createDiv({ cls: "any-viewer-sheet-tabs", attr: { role: "tablist" } });
   const content = container.createDiv({ cls: "any-viewer-sheet-content" });
 
   const show = (name: string) => {
@@ -483,6 +528,9 @@ function renderWithSheetJS(container: HTMLElement, data: ArrayBuffer, emptyWorkb
       b.setAttribute("aria-selected", j === i ? "true" : "false");
     });
     show(names[i]);
+    // SheetJS builds synchronously, so firing here is "after the sheet is
+    // fully built" — same contract as the exceljs path (v0.6.1 T7).
+    content.dispatchEvent(new CustomEvent("any-viewer-content-replaced", { bubbles: true }));
   };
   buttons.forEach((btn, i) => {
     btn.addEventListener("click", () => activate(i));

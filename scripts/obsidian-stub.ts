@@ -85,3 +85,15 @@ export const Platform = {
 export function getIcon(_name: string) { return null; }
 export function normalizePath(path: string) { return path; }
 export function createDiv(..._a: any[]) { return {} as any; }
+
+// --- stubs for APIs added by 0.6.x (smoke bundle rebuild was stale on these) ---
+
+export function getLanguage(): string {
+  return "en";
+}
+
+export class FileSystemAdapter {}
+
+export async function requestUrl(..._a: any[]) {
+  return { text: "", status: 200 };
+}

@@ -65,6 +65,12 @@ export interface SearchBarController {
   open(): void;
   close(): void;
   isOpen(): boolean;
+  /** Current query text (used to carry search state across re-renders). */
+  getQuery(): string;
+  /** Replace the query text without running; open() re-runs when set. */
+  setQuery(query: string): void;
+  /** Re-run against the current stage root: clear, re-highlight, first hit. */
+  rerun(): void;
 }
 
 /**
@@ -181,5 +187,10 @@ export function createSearchBar(resolveRoot: () => HTMLElement | null, T: Dict):
     open: openBar,
     close: closeBar,
     isOpen: () => open,
+    getQuery: () => input.value,
+    setQuery: (query: string) => {
+      input.value = query;
+    },
+    rerun: () => run(),
   };
 }

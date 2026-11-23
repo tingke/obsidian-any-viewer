@@ -5,7 +5,7 @@ import { addHeaderAction } from "./chrome";
 import { OPEN_END, formatCellRange, parseFragment } from "./fragment";
 import type { ParsedFragment } from "./fragment";
 import { EMPTY_DATA, getRenderer, kindForExt, type RenderContext, type RenderIntoOptions, type RenderKind } from "./renderers";
-import { isNativeExt, openFileExternally, openFileWithFragment, resolveByBasename } from "./util";
+import { hasNativeExtension, isNativeExt, openFileExternally, openFileWithFragment, resolveByBasename } from "./util";
 import { toggleHtmlView } from "./html";
 import { t } from "./i18n";
 import type { Dict } from "./i18n";
@@ -153,8 +153,6 @@ export async function renderFileInto(plugin: AnyViewerPlugin, host: HTMLElement,
 
   try {
     const data = await app.vault.readBinary(file);
-    loading.remove();
-    stage.setAttribute("aria-busy", "false");
     // Tab views are user-initiated singletons and jump ahead of the shared
     // queue; inline embeds serialize so same-type parses never deadlock.
     const run = () => withTimeout(renderer.render({ ...ctx, data }), RENDER_TIMEOUT_MS, `${file.name} (${kind})`);
@@ -168,7 +166,14 @@ export async function renderFileInto(plugin: AnyViewerPlugin, host: HTMLElement,
     stage.empty();
     const errBox = stage.createDiv({ cls: "any-viewer-error", text: T.renderFailed(String((err as Error)?.message ?? err)) });
     errBox.appendChild(buildFileCard(plugin, file, { headerShown: opts.showHeader !== false }));
+    return;
   }
+  // Keep the spinner until the render itself resolves: readBinary is the cheap
+  // half — the heavy parse (exceljs / docx-preview, possibly queued behind
+  // other embeds) used to run against a blank stage with no feedback
+  // (v0.6.1 T6).
+  loading.remove();
+  stage.setAttribute("aria-busy", "false");
 }
 
 /** Short badge text for the embed header title ("第 3–10 页" / "Sheet2 · A1:D10"). */
@@ -290,7 +295,6 @@ export class EmbedRenderer {
     if (span.classList.contains("any-viewer-done")) return;
 
     let src = (span.getAttribute("src") ?? span.getAttribute("data-src") ?? span.textContent ?? "").trim();
-    console.debug(`[Any Viewer] embed <${span.tagName.toLowerCase()}> src="${src.slice(0, 80)}"`);
     if (!src) return;
     // Split off the display-syntax fragment BEFORE decoding: "%" of percent
     // escapes must never be confused with a "#" boundary.
@@ -313,6 +317,15 @@ export class EmbedRenderer {
         /* keep raw */
       }
     }
+
+    // Cheap pre-filter: a src that explicitly names a natively-embedded
+    // extension (images/media/pdf/notes) can never be ours — skip BEFORE link
+    // resolution. The sweep re-runs on every DOM-mutation burst and used to
+    // resolve every picture embed through metadataCache each time, which is
+    // real overhead on image-heavy notes (v0.6.1 T2). Extension-less srcs
+    // (md notes, zip, …) keep the full path; the outcome is identical to the
+    // isNativeExt check that used to run after resolution.
+    if (hasNativeExtension(src)) return;
 
     const app = this.plugin.app;
     // Primary: Obsidian's link index. Fallback: basename match across the
@@ -344,7 +357,6 @@ export class EmbedRenderer {
     if (fragmentRaw && !frag) {
       console.warn(`[Any Viewer] unparsed fragment "${fragmentRaw}" on ${file.name} — rendering the whole file`);
     }
-    console.debug(`[Any Viewer] take over "${src}" kind=${kind} frag="${fragmentRaw || "—"}"`);
 
     span.classList.add("any-viewer-done");
     // Style scope: styles.css defines all --av-* tokens on .any-viewer-embed /

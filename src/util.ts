@@ -32,6 +32,20 @@ export function isNativeExt(ext: string): boolean {
 }
 
 /**
+ * True when `src` itself carries a natively-embedded extension (after the
+ * last dot of its last path segment). Conservative: a src without an explicit
+ * extension returns false and goes through full link resolution — only srcs
+ * that literally name a native type are short-circuited, so the outcome is
+ * identical to the isNativeExt check that used to run after resolution.
+ */
+export function hasNativeExtension(src: string): boolean {
+  const lastSlash = Math.max(src.lastIndexOf("/"), src.lastIndexOf("\\"));
+  const dot = src.lastIndexOf(".");
+  if (dot <= lastSlash) return false; // no dot in the final segment
+  return NATIVE_EXTS.has(src.slice(dot + 1).toLowerCase());
+}
+
+/**
  * Fallback link resolution for extensions Obsidian doesn't index (when
  * "Detect all file extensions" is off, metadataCache misses e.g. .zip/.docx
  * and getFirstLinkpathDest returns null). Matches by basename across the
@@ -148,8 +162,20 @@ export function openFileExternally(plugin: AnyViewerPlugin, file: TFile): void {
  * element anchor). Two-pass by necessity — openFile renders first, then
  * applyFragment re-renders with the locate hint, because FileView offers no
  * way to hand state to a freshly created leaf view.
+ *
+ * Consecutive identical opens inside OPEN_DEDUP_WINDOW_MS collapse into one:
+ * a double click on an embed title fires click+click+dblclick (title handler
+ * + stage dblclick) and used to spawn up to three identical tabs (v0.6.1 T5).
+ * Normal repeated clicks more than a window apart still open one tab each.
  */
+const OPEN_DEDUP_WINDOW_MS = 600;
+let lastFragmentOpen: { key: string; at: number } | null = null;
+
 export async function openFileWithFragment(app: App, file: TFile, frag?: ParsedFragment): Promise<void> {
+  const key = `${file.path}\n${frag?.raw ?? ""}`;
+  const now = Date.now();
+  if (lastFragmentOpen && lastFragmentOpen.key === key && now - lastFragmentOpen.at < OPEN_DEDUP_WINDOW_MS) return;
+  lastFragmentOpen = { key, at: now };
   const leaf = app.workspace.getLeaf("tab");
   await leaf.openFile(file);
   if (!frag) return;

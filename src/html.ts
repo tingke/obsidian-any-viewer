@@ -123,9 +123,12 @@ export async function renderHtmlFrame(
       const observer = new ResizeObserver(() => apply());
       if (docEl) observer.observe(docEl);
       if (body) observer.observe(body);
-      // stop observing once our container goes away
+      // Stop observing once our container OR the frame goes away: toggling
+      // source/reading mode empties the stage while it stays connected, so
+      // checking the container alone leaked one interval per toggle
+      // (v0.6.1 T3).
       const reaper = window.setInterval(() => {
-        if (!container.isConnected) {
+        if (!container.isConnected || !frame.isConnected) {
           observer.disconnect();
           window.clearInterval(reaper);
         }

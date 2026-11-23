@@ -20,6 +20,9 @@ export class AnyViewerFileView extends FileView {
   private pendingLocate?: ParsedFragment;
   /** In-document search (v0.6 M2) — recreated on every render. */
   private search?: SearchBarController;
+  /** File the current search bar belongs to; carries state across re-renders
+   *  of the same file only (v0.6.1 T7b). */
+  private searchPath?: string;
   /** HTML tab view mode (v0.6 T3.1) — session-scoped, embeds always start reading. */
   private htmlSourceMode = false;
   /** Pane action-bar toggle for the html view mode (added lazily, icon synced per render). */
@@ -129,6 +132,19 @@ export class AnyViewerFileView extends FileView {
         card: s.enableFallbackCard,
       }) ?? "card";
 
+    // Tear the previous search bar down BEFORE emptying the content: close()
+    // clears highlights and the pending debounce, so a stale query can no
+    // longer re-highlight the fresh stage after render (v0.6.1 T7a). Open
+    // state + query are carried across re-renders of the SAME file (language
+    // switch, reload — T7b) and re-applied once content exists.
+    const prevSearch = this.search;
+    const prevQuery = prevSearch?.getQuery() ?? "";
+    const prevOpen = prevSearch?.isOpen() ?? false;
+    const prevSearchPath = this.searchPath;
+    this.searchPath = file.path;
+    prevSearch?.close();
+    this.search = undefined;
+
     this.contentEl.empty();
     this.contentEl.addClass("any-viewer-view");
 
@@ -139,7 +155,6 @@ export class AnyViewerFileView extends FileView {
       ? createSearchBar(() => this.contentEl.querySelector<HTMLElement>(".any-viewer-stage"), t(this.plugin.settings))
       : undefined;
     if (this.search) this.contentEl.appendChild(this.search.el);
-
     // Pane action-bar search toggle: visible entry point for every kind that
     // supports search — the registered command ships WITHOUT a default hotkey
     // (official review forbids those), so this icon is the discoverable path.
@@ -201,6 +216,27 @@ export class AnyViewerFileView extends FileView {
     const stage = frame.querySelector<HTMLElement>(".any-viewer-stage");
     if (stage && !stage.classList.contains("no-scroll")) stage.classList.add("fills");
     if (!stage || kind === "card") return;
+
+    // Re-apply carried search state only now that content exists, so the
+    // restored bar runs against the real DOM (same file re-renders only —
+    // v0.6.1 T7b).
+    if (this.search && prevOpen && prevQuery && prevSearchPath === file.path) {
+      this.search.setQuery(prevQuery);
+      this.search.open();
+    }
+
+    // Sheet tab switches rebuild the stage content: re-run an open search so
+    // marks and the counter never go stale (v0.6.1 T7c). Initial builds fire
+    // the event before this listener exists — nothing to re-run yet. Obsidian's
+    // registerDomEvent is typed for built-in event names only, so pair
+    // addEventListener with an explicit teardown.
+    if (kind === "sheet") {
+      const onContentReplaced = () => {
+        if (this.search?.isOpen()) this.search.rerun();
+      };
+      stage.addEventListener("any-viewer-content-replaced", onContentReplaced);
+      this.register(() => stage.removeEventListener("any-viewer-content-replaced", onContentReplaced));
+    }
 
     // Reading-position memory — TAB channel only (embeds never participate).
     if (!this.pendingLocate) this.restoreReadingPosition(kind, stage, mem);
