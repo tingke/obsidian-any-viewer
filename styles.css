@@ -513,6 +513,17 @@ settings:
   font-style: normal;
 }
 
+/* Foreign stylesheets (themes / CSS snippets / other plugins) have been seen
+   hiding every non-image internal embed via `.internal-embed:not(.image-embed)
+   { display: none }` — a (0,2,0) selector that buries our claimed chips too.
+   The doubled class lifts this re-display above such rules (0,3,0 > 0,2,0)
+   WITHOUT !important — same trick as .any-viewer-hidden.any-viewer-hidden.
+   Scoped to .any-viewer-embed: chips we did NOT claim stay hidden, honoring
+   whatever the foreign rule wanted for raw chips. */
+.internal-embed.any-viewer-embed.any-viewer-embed {
+  display: block;
+}
+
 .any-viewer-embed {
   display: block;
   width: 100%;

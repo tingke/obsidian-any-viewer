@@ -181,10 +181,15 @@ export class SheetRenderer extends FileRenderer {
   async render(ctx: RenderContext): Promise<void> {
     // Locate wins over fragment; remembered worksheet applies only when both
     // are absent (tab view, no fragment — memory adjudication rule 4).
-    const opts = ctx.opts.locate
-      ? sheetLocateOpts(ctx.opts.locate)
-      : sheetOptsOf(ctx.frag) ?? (ctx.opts.memorySheet ? { activeSheetName: ctx.opts.memorySheet } : undefined);
-    await renderSheet(ctx.stage, ctx.file, ctx.data, t(ctx.plugin.settings), opts);
+    const opts =
+      ctx.opts.locate
+        ? sheetLocateOpts(ctx.opts.locate)
+        : sheetOptsOf(ctx.frag) ?? (ctx.opts.memorySheet ? { activeSheetName: ctx.opts.memorySheet } : undefined);
+    // Channel hint for renderer copy (truncation note): a tab view has
+    // nowhere else to go, "open in a tab" would be nonsense there.
+    const sheetOpts: SheetRenderOpts = opts ?? {};
+    sheetOpts.scope = ctx.opts.locate ? "tab" : "embed";
+    await renderSheet(ctx.stage, ctx.file, ctx.data, t(ctx.plugin.settings), sheetOpts);
   }
 
   locate(ctx: RenderContext): void {

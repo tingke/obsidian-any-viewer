@@ -32,6 +32,10 @@ export class AnyViewerFileView extends FileView {
   private actReload?: HTMLElement;
   /** Pane action-bar search toggle (visible entry point — the command has no default hotkey). */
   private searchAction?: HTMLElement;
+  /** Tears down listeners bound to the previous render's stage — the stage is
+   *  recreated on every render, so register()-lifetime cleanups would let the
+   *  old listeners linger on detached elements until the pane closes. */
+  private detachStageListeners?: () => void;
 
   constructor(leaf: WorkspaceLeaf, plugin: AnyViewerPlugin) {
     super(leaf);
@@ -142,6 +146,11 @@ export class AnyViewerFileView extends FileView {
     prevSearch?.close();
     this.search = undefined;
 
+    // The previous render's stage is about to be emptied away — drop its
+    // listeners here instead of letting them ride until the pane closes.
+    this.detachStageListeners?.();
+    this.detachStageListeners = undefined;
+
     this.contentEl.empty();
     this.contentEl.addClass("any-viewer-view");
 
@@ -220,22 +229,27 @@ export class AnyViewerFileView extends FileView {
       this.search.open();
     }
 
-    // Re-run an open search when a sheet switch rebuilds the stage content.
-    // addEventListener (not registerDomEvent): custom names aren't in
-    // HTMLElementEventMap.
+    // Re-run an open search when a sheet switch rebuilds the stage content,
+    // and record reading positions while scrolling — both via explicit
+    // per-render teardown (register() would hold the cleanup until view
+    // close while the stage dies on the next render).
+    const teardown: Array<() => void> = [];
     if (kind === "sheet") {
       const onContentReplaced = () => {
         if (this.search?.isOpen()) this.search.rerun();
       };
       stage.addEventListener("any-viewer-content-replaced", onContentReplaced);
-      this.register(() => stage.removeEventListener("any-viewer-content-replaced", onContentReplaced));
+      teardown.push(() => stage.removeEventListener("any-viewer-content-replaced", onContentReplaced));
     }
 
     // Reading-position memory — TAB channel only (embeds never participate).
     if (!this.pendingLocate) this.restoreReadingPosition(kind, stage, mem);
-    this.trackReadingPosition(kind, stage, file);
+    teardown.push(this.trackReadingPosition(kind, stage, file));
     // Sidebar outline (v0.6 M1) — docx headings; other kinds have no hook.
     this.renderOutlinePanel(kind, stage);
+    this.detachStageListeners = () => {
+      for (const fn of teardown) fn();
+    };
   }
 
   /** Build the docx outline sidebar; no-op for kinds without a hook/entries. */
@@ -286,26 +300,24 @@ export class AnyViewerFileView extends FileView {
     if (surface) surface.scrollTop = mem.scroll;
   }
 
-  /** Record the scroll position (debounced) + active worksheet while reading. */
-  private trackReadingPosition(kind: RenderKind, stage: HTMLElement, file: TFile): void {
+  /** Record the scroll position (debounced) + active worksheet while reading.
+   *  Returns the teardown for the per-render listener cleanup. */
+  private trackReadingPosition(kind: RenderKind, stage: HTMLElement, file: TFile): () => void {
     const renderer = getRenderer(kind);
     const surface = renderer.scrollSurface ? renderer.scrollSurface(stage) : stage;
     // null = the kind scrolls somewhere memory cannot reach (html iframe).
-    if (!surface) return;
+    if (!surface) return () => {};
     let timer: number | undefined;
-    this.registerDomEvent(
-      surface,
-      "scroll",
-      () => {
-        window.clearTimeout(timer);
-        timer = window.setTimeout(() => {
-          this.plugin.noteReadingPosition(file.path, {
-            scroll: surface.scrollTop,
-            sheet: renderer.positionHint?.(stage)?.sheet,
-          });
-        }, 500);
-      },
-      { passive: true },
-    );
+    const onScroll = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        this.plugin.noteReadingPosition(file.path, {
+          scroll: surface.scrollTop,
+          sheet: renderer.positionHint?.(stage)?.sheet,
+        });
+      }, 500);
+    };
+    surface.addEventListener("scroll", onScroll, { passive: true });
+    return () => surface.removeEventListener("scroll", onScroll);
   }
 }

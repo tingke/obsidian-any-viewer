@@ -65,14 +65,19 @@ export class AnyViewerSettingTab extends PluginSettingTab {
   getSettingDefinitions(): SettingDefinitionItem[] {
     const T = t(this.plugin.settings);
     type SettingsKey = keyof AnyViewerSettings;
+    /** Keys holding a boolean setting — keeps toggle() call sites honest. */
+    type BooleanKey = { [K in SettingsKey]: AnyViewerSettings[K] extends boolean ? K : never }[SettingsKey];
     const toggle = (
-      key: SettingsKey,
+      key: BooleanKey,
       name: string,
       desc?: string
     ): SettingDefinition => ({
       name,
       desc,
-      control: { type: "toggle", key, defaultValue: false },
+      // The REAL default, not a hardcoded false — a reset through the
+      // declarative framework must land on DEFAULT_SETTINGS (most toggles
+      // default to true).
+      control: { type: "toggle", key, defaultValue: DEFAULT_SETTINGS[key] },
     });
 
     return [

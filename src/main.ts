@@ -4,6 +4,7 @@ import { InsertManager } from "./insert";
 import { notePosition, ReadingPositionMap, sanitizePositions } from "./positions";
 import { AnyViewerSettingTab } from "./settings";
 import { DEFAULT_SETTINGS, AnyViewerSettings } from "./settings";
+import { clearBasenameMissCache } from "./util";
 import { DOCX_EXTS, HTML_EXTS, PPTX_EXTS, SHEET_EXTS } from "./util";
 import { ANY_VIEW_TYPE, AnyViewerFileView } from "./view";
 import { t } from "./i18n";
@@ -72,6 +73,13 @@ export default class AnyViewerPlugin extends Plugin {
       new Notice(t(this.settings).noticeConflicts(conflicts.join(", ")), 8000);
     }
 
+    // The basename-fallback miss cache must not outlive vault changes: a file
+    // created after a failed lookup has to resolve on the next query. Modify
+    // events can't change the file list, so they don't invalidate anything.
+    this.registerEvent(this.app.vault.on("create", () => clearBasenameMissCache()));
+    this.registerEvent(this.app.vault.on("delete", () => clearBasenameMissCache()));
+    this.registerEvent(this.app.vault.on("rename", () => clearBasenameMissCache()));
+
     // Inline `![[file.ext]]` embeds in notes.
     this.embedRenderer = new EmbedRenderer(this);
     this.embedRenderer.register();
@@ -80,7 +88,7 @@ export default class AnyViewerPlugin extends Plugin {
     this.insertManager = new InsertManager(this);
     this.insertManager.register();
 
-    this.addRibbonIcon("paperclip", "Any viewer — insert files / 插入任意文件", () => {
+    this.addRibbonIcon("paperclip", t(this.settings).ribbonTitle, () => {
       const editor = this.app.workspace.activeEditor as Editor | null;
       if (!editor) {
         new Notice(t(this.settings).noticeNoActiveNote);

@@ -41,6 +41,21 @@ export function hasNativeExtension(src: string): boolean {
 }
 
 /**
+ * Negative-result cache for the basename fallback. A miss costs a full
+ * vault.getFiles() scan, and the embed sweep re-queries unclaimed chips on
+ * every DOM-mutation burst — without the cache a single broken embed forces
+ * that scan on every keystroke burst. Cleared on vault file events (see
+ * clearBasenameMissCache), so a file created after a failed lookup resolves
+ * on the next query.
+ */
+const basenameMissCache = new Set<string>();
+
+/** Drop all cached basename-fallback misses (vault contents changed). */
+export function clearBasenameMissCache(): void {
+  basenameMissCache.clear();
+}
+
+/**
  * Fallback link resolution for extensions Obsidian doesn't index (when
  * "Detect all file extensions" is off, metadataCache misses e.g. .zip/.docx
  * and getFirstLinkpathDest returns null). Matches by basename across the
@@ -52,11 +67,16 @@ export function hasNativeExtension(src: string): boolean {
 export function resolveByBasename(app: App, linkpath: string, sourcePath: string): TFile | null {
   const wanted = linkpath.split("/").pop()?.trim().toLowerCase() ?? "";
   if (!wanted) return null;
+  const missKey = `${sourcePath}\n${linkpath}`;
+  if (basenameMissCache.has(missKey)) return null;
   const lowered = linkpath.toLowerCase();
   const candidates = app.vault
     .getFiles()
     .filter((f) => f.name.toLowerCase() === wanted || f.path.toLowerCase() === lowered);
-  if (!candidates.length) return null;
+  if (!candidates.length) {
+    basenameMissCache.add(missKey);
+    return null;
+  }
   const sourceDir = sourcePath.includes("/") ? sourcePath.slice(0, sourcePath.lastIndexOf("/")) : "";
   const dirOf = (p: string) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "");
   return candidates.sort((a, b) => {

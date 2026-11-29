@@ -31,9 +31,10 @@ function highlightMatches(root: HTMLElement, query: string): HTMLElement[] {
   while (walker.nextNode()) nodes.push(walker.currentNode as Text);
   for (const textNode of nodes) {
     const value = textNode.nodeValue ?? "";
+    const lower = value.toLowerCase(); // hoisted — indexOf re-queries it per hit
     const frag = createFragment();
     let last = 0;
-    let idx = value.toLowerCase().indexOf(needle);
+    let idx = lower.indexOf(needle);
     while (idx >= 0) {
       if (idx > last) frag.appendChild(document.createTextNode(value.slice(last, idx)));
       const mark = createEl("mark");
@@ -42,7 +43,7 @@ function highlightMatches(root: HTMLElement, query: string): HTMLElement[] {
       frag.appendChild(mark);
       hits.push(mark);
       last = idx + needle.length;
-      idx = value.toLowerCase().indexOf(needle, last);
+      idx = lower.indexOf(needle, last);
     }
     if (last < value.length) frag.appendChild(document.createTextNode(value.slice(last)));
     textNode.parentNode?.replaceChild(frag, textNode);

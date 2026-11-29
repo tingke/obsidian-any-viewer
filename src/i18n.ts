@@ -5,6 +5,7 @@ export type UiLanguage = "auto" | "zh" | "en";
 
 type Dict = {
   // notices
+  ribbonTitle: string;
   noticeNoActiveNote: string;
   noticeInserted: (n: number) => string;
   noticeSaveFailed: (name: string) => string;
@@ -26,6 +27,7 @@ type Dict = {
   emptyWorkbook: string;
   emptySheet: string;
   truncated: (rows: number, cols: number) => string;
+  truncatedTab: (rows: number, cols: number) => string;
   cardTooltip: (path: string) => string;
   cardClickHint: string;
   cardOpenLabel: string;
@@ -87,6 +89,7 @@ type Dict = {
 };
 
 const zh: Dict = {
+  ribbonTitle: "Any Viewer — 插入任意文件",
   noticeNoActiveNote: "请先打开一篇笔记，再插入文件",
   noticeInserted: (n) => `Any Viewer：已插入 ${n} 个文件`,
   noticeSaveFailed: (name) => `Any Viewer：保存文件失败 - ${name}`,
@@ -107,6 +110,7 @@ const zh: Dict = {
   emptyWorkbook: "（空工作簿）",
   emptySheet: "（该工作表为空）",
   truncated: (rows, cols) => `表格过大，已截断显示前 ${rows} 行 × ${cols} 列（在标签页中打开可查看完整数据）`,
+  truncatedTab: (rows, cols) => `表格过大，仅渲染前 ${rows} 行 × ${cols} 列`,
   cardTooltip: (path) => `${path}\n单击：用系统应用打开 · Shift+单击：在文件管理器中显示`,
   cardClickHint: "用系统应用打开",
   cardOpenLabel: "用系统应用打开",
@@ -164,6 +168,7 @@ const zh: Dict = {
 };
 
 const en: Dict = {
+  ribbonTitle: "Any Viewer — insert any file",
   noticeNoActiveNote: "Open a note first, then insert files",
   noticeInserted: (n) => `Any Viewer: inserted ${n} file${n === 1 ? "" : "s"}`,
   noticeSaveFailed: (name) => `Any Viewer: failed to save ${name}`,
@@ -184,6 +189,7 @@ const en: Dict = {
   emptyWorkbook: "(empty workbook)",
   emptySheet: "(empty sheet)",
   truncated: (rows, cols) => `Sheet too large — showing first ${rows} rows × ${cols} columns (open in a tab to see everything)`,
+  truncatedTab: (rows, cols) => `Sheet too large — rendering first ${rows} rows × ${cols} columns`,
   cardTooltip: (path) => `${path}\nClick: open with the system app · Shift+Click: reveal in file manager`,
   cardClickHint: "Open with system app",
   cardOpenLabel: "Open with system app",

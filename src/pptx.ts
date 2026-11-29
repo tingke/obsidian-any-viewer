@@ -8,6 +8,11 @@ interface PptxRenderOpts {
   locatePage?: number;
 }
 
+/** Slides must stop growing for this long before the range/locate is applied. */
+const SLIDE_STABLE_MS = 250;
+/** Frame cap for the stability watch (~4s at 60fps) before applying anyway. */
+const SLIDE_WATCH_FRAMES = 240;
+
 /** Render a .pptx into `container` with the given slide viewport size. */
 export function renderPptx(container: HTMLElement, data: ArrayBuffer, width: number, height: number, opts?: PptxRenderOpts): void {
   const wrap = container.createDiv({ cls: "any-viewer-pptx" });
@@ -22,21 +27,27 @@ export function renderPptx(container: HTMLElement, data: ArrayBuffer, width: num
   // pptx-preview builds its slides INCREMENTALLY — the first frame may only
   // contain slide 1 (or none). Applying the range / locating too early would
   // leak every slide rendered afterwards, so wait until the slide count has
-  // stopped growing (stable for a few consecutive frames), capped at ~4s.
+  // stopped growing. The stability window is measured in TIME, not frames: a
+  // throttled or busy frame rate would otherwise pass a frame-count check
+  // while pptx-preview is still inserting batches. Capped at ~4s.
   let last = -1;
-  let stable = 0;
+  let stableSince = 0;
   let tries = 0;
   const tick = () => {
     const slides = Array.from(wrap.querySelectorAll<HTMLElement>(".pptx-preview-slide-wrapper"));
     const count = slides.length;
-    stable = count > 0 && count === last ? stable + 1 : 0;
-    last = count;
-    if (count > 0 && stable >= 6) {
-      if (range) applyPptxPageRange(wrap, slides, range);
-      if (locatePage) locatePptxSlide(slides, locatePage);
-      return;
+    const now = window.performance.now();
+    if (count > 0 && count === last) {
+      if (now - stableSince >= SLIDE_STABLE_MS) {
+        if (range) applyPptxPageRange(wrap, slides, range);
+        if (locatePage) locatePptxSlide(slides, locatePage);
+        return;
+      }
+    } else {
+      last = count;
+      stableSince = now;
     }
-    if (++tries <= 240) window.requestAnimationFrame(tick);
+    if (++tries <= SLIDE_WATCH_FRAMES) window.requestAnimationFrame(tick);
     else if (count > 0) {
       if (range) applyPptxPageRange(wrap, slides, range);
       if (locatePage) locatePptxSlide(slides, locatePage);

@@ -2,6 +2,35 @@
 
 记录 Any Viewer 的所有重要变更，格式参考 Keep a Changelog；版本号与 `manifest.json` 一致。
 
+## 0.6.1 — 2026-11-29
+
+性能与健壮性优化包。
+
+### 性能
+
+- **sheet 大表分批渲染**：2000×80 的工作表按批次构建 + 帧让步，不再阻塞主线程数秒；代际 token 让快速切换工作表时放弃在途批次
+- **embed sweep 变更预过滤**：MutationObserver 只在新增节点确实包含嵌入芯片时才调度扫描——编辑器每次击键不再触发全文档 `querySelectorAll`；插件加载/重载时立即全量 sweep 一次（含 1.2s 延迟兜底），保证已打开笔记中先于插件存在的嵌入芯片仍会被接管（实时预览没有 postprocessor，sweep 是唯一接管通道）
+- **basename 兜底负结果缓存**：`resolveByBasename` 的 miss 结果缓存，vault 文件事件（create/delete/rename）失效——坏链嵌入不再在每个变更批次全库扫描
+- **坏链告警去重**：库内找不到的嵌入芯片只告警一次（WeakSet），长会话控制台不再刷屏
+- **docx 大纲构建 O(n)**：页号改为 Map 索引，长文档不再 O(页数 × 标题数)
+- **搜索高亮**：命中循环内的 `toLowerCase` 提到循环外
+
+### 修复
+
+- **嵌入被外部样式隐藏的兼容修复**：主题 / CSS 片段 / 其他插件可能用 `.internal-embed:not(.image-embed) { display: none }` 隐藏全部非图片嵌入，其 (0,2,0) 特异性会压过本插件的 `.any-viewer-embed { display: block }`，导致已接管的嵌入渲染完成却 0×0 不可见；新增 `.internal-embed.any-viewer-embed.any-viewer-embed`（双类抬特异性，不用 !important）恢复显示——未接管的原始芯片仍尊重外部规则的隐藏意图
+- **渲染队列不再被超时提前放行**：此前一次卡死的渲染超时后队列立刻放行下一个同类任务，两个 exceljs 并发解析正是队列要防的死锁；现在队列槽位持有到底层渲染真正结束
+- **错误卡片与迟到渲染隔离**：超时/晚败的渲染完成后会向 stage 回写 DOM 覆盖错误提示；错误路径换用全新 stage，迟到写入落在游离节点
+- **sheet 快速切换工作表时**，被放弃的半成品批次不再派发 `content-replaced` 事件（避免搜索栏对未完成的 DOM 重跑）
+- **pptx 片段裁剪/定位的稳定检测改为按时间窗**（250ms）而非帧数，低帧率机器不再误判提前裁剪
+- **设置开关的 defaultValue 与真实默认值对齐**：此前声明式控件硬编码 `false`，经框架重置会背离 DEFAULT_SETTINGS
+- **view 阶段监听器随重渲染清理**：scroll / content-replaced 监听器改为逐次渲染显式拆除，不再挂在游离 stage 上滞留到窗格关闭
+
+### 变更
+
+- docx 片段 `#page=非法值`（如 `page=abc`）不再降级为标题查找，直接按「未解析 → 渲染整个文件」处理——避免无效的 20 帧重试与误导性徽标（0.6.0 行为调整，端结果一致）
+- sheet 截断提示分通道：标签页内不再提示「在标签页中打开」（无处可去），嵌入内保留原提示
+- Ribbon 图标 tooltip 改走 i18n（移除硬编码双语字符串）
+
 ## 0.6.0 — 2026-11-19
 
 阅读体验包 + HTML 增强 + Style Settings 外观自定义：让「读」和「调」都到位。

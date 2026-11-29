@@ -124,6 +124,12 @@ export function parseFragment(raw: string, kind: RenderKind): ParsedFragment | n
       const pages = parsePageForm(m);
       if (pages) return { type: "pages", ...pages, raw: text };
     }
+    // An explicit "page=" prefix is unambiguous page syntax: when it fails to
+    // parse ("page=abc", "page=3~x"), don't let docx reinterpret it as a
+    // heading — that lookup can never resolve and would only burn 20 retry
+    // frames plus a misleading "标题 page=abc" badge. Fall straight through
+    // to "unparsed → whole file".
+    if (/^page=/i.test(text)) return null;
     // docx only: any other text is a heading fragment (v0.6) — matched against
     // rendered heading paragraphs; not-found headings fall back to the whole
     // document. pptx keeps the stricter "unparsed → null" behavior.

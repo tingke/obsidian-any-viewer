@@ -24,11 +24,18 @@ let renderChain: Promise<unknown> = Promise.resolve();
  * (observed as never-resolving render promises with an empty stage). Embeds
  * queue through this chain; every task is timeout-capped so one stuck render
  * surfaces an error instead of blocking all the others.
+ *
+ * The timeout only releases the CALLER: the queue slot is held until the
+ * underlying render settles. Releasing early on timeout would let two
+ * same-type parses run concurrently — the exact deadlock this queue exists
+ * to prevent.
  */
-function enqueueRender(task: () => Promise<void>): Promise<void> {
-  const run = renderChain.then(task, task);
-  renderChain = run.catch(() => {});
-  return run;
+function enqueueRender(task: () => Promise<void>, timeoutMs: number, label: string): Promise<void> {
+  const gate = renderChain.then(() => {}, () => {});
+  const spawned = gate.then(task, task);
+  // The chain advances only when the UNDERLYING task settles, timeout or not.
+  renderChain = spawned.then(() => undefined, () => undefined);
+  return withTimeout(spawned, timeoutMs, label);
 }
 
 function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
@@ -158,16 +165,21 @@ export async function renderFileInto(plugin: AnyViewerPlugin, host: HTMLElement,
     const data = await app.vault.readBinary(file);
     // Tab views are user-initiated singletons and jump ahead of the shared
     // queue; inline embeds serialize so same-type parses never deadlock.
-    const run = () => withTimeout(renderer.render({ ...ctx, data }), RENDER_TIMEOUT_MS, `${file.name} (${kind})`);
-    if (ctx.opts.direct) await run();
-    else await enqueueRender(run);
+    const run = () => renderer.render({ ...ctx, data });
+    if (ctx.opts.direct) await withTimeout(run(), RENDER_TIMEOUT_MS, `${file.name} (${kind})`);
+    else await enqueueRender(run, RENDER_TIMEOUT_MS, `${file.name} (${kind})`);
     if (ctx.opts.locate) renderer.locate?.({ ...ctx, data });
   } catch (err) {
     console.error("[Any Viewer] render failed:", err);
     loading.remove();
-    stage.setAttribute("aria-busy", "false");
-    stage.empty();
-    const errBox = stage.createDiv({ cls: "any-viewer-error", text: T.renderFailed(String((err as Error)?.message ?? err)) });
+    // A timed-out (or late-failing) render still holds a reference to `stage`
+    // and writes into it whenever the underlying parse eventually completes.
+    // Swap in a fresh stage so the error card owns the visible surface and
+    // stale writes land in a detached node instead.
+    stage.remove();
+    const errStage = host.createDiv({ cls: "any-viewer-stage" });
+    errStage.setAttribute("aria-busy", "false");
+    const errBox = errStage.createDiv({ cls: "any-viewer-error", text: T.renderFailed(String((err as Error)?.message ?? err)) });
     errBox.appendChild(buildFileCard(plugin, file, { headerShown: opts.showHeader !== false }));
     return;
   }
@@ -197,6 +209,21 @@ function fragmentBadgeText(frag: ParsedFragment | undefined, T: Dict): string | 
     case "heading":
       return T.fragmentHeadingBadge(frag.text);
   }
+}
+
+/** Not-yet-claimed embed chips — shared by the sweep and its mutation pre-filter. */
+const UNCLAIMED_EMBED_SELECTOR = "[class*='internal-embed']:not(.any-viewer-done)";
+
+/** True when any mutation added a node that contains (or is) an unclaimed chip. */
+function hasAddedEmbedSpan(mutations: MutationRecord[]): boolean {
+  for (const mutation of mutations) {
+    for (const node of Array.from(mutation.addedNodes)) {
+      // Text nodes can't carry chips; only elements matter.
+      if (!(node.instanceOf(HTMLElement))) continue;
+      if (node.matches(UNCLAIMED_EMBED_SELECTOR) || node.querySelector(UNCLAIMED_EMBED_SELECTOR)) return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -244,20 +271,41 @@ export class EmbedRenderer {
     // far away and back, async embed resolution) can appear WITHOUT another
     // postprocessor run — they'd sit as raw chips for up to forever. A debounced
     // document-wide sweep catches every late chip no matter when it appears.
-    this.domObserver = new MutationObserver(() => this.scheduleSweep());
+    // Live preview NEVER runs postprocessors for embeds — this sweep is its
+    // only claim path, so it must not depend on mutations alone.
+    this.domObserver = new MutationObserver((mutations) => this.scheduleSweep(mutations));
     this.domObserver.observe(document.body, { childList: true, subtree: true });
+    // Claim chips ALREADY in the document: after a plugin reload/restart, open
+    // notes keep their DOM and no mutation will ever re-add those spans — with
+    // only the mutation pre-filter below they'd stay raw chips forever
+    // (2026-11-29 regression: "everything stopped rendering after reload").
+    // One immediate sweep + one deferred past workspace restore timing.
+    this.sweepDocument();
+    const deferredSweep = window.setTimeout(() => this.sweepDocument(), 1200);
     this.plugin.register(() => {
       this.domObserver?.disconnect();
       window.clearTimeout(this.sweepTimer);
+      window.clearTimeout(deferredSweep);
     });
   }
 
   private domObserver?: MutationObserver;
   private sweepTimer?: number;
+  /** Spans already warned about (missing file / format off) — the sweep
+   *  re-queries unclaimed chips on every mutation burst; warn once per span. */
+  private readonly warnedSpans = new WeakSet<HTMLElement>();
 
-  /** Debounce: bursts of DOM mutations only trigger one sweep. */
-  private scheduleSweep(): void {
+  /**
+   * Debounce: bursts of DOM mutations only trigger one sweep — and only
+   * bursts that actually added an embed-ish element. The editor mutates the
+   * document on every keystroke; scheduling a document-wide scan for those
+   * would be pure waste. Newly RENDERED notes insert their embed spans as
+   * DOM mutations, so they still trigger a sweep; chips that predate the
+   * plugin load are claimed by the register-time sweeps above.
+   */
+  private scheduleSweep(mutations: MutationRecord[]): void {
     if (this.sweepTimer !== undefined) return;
+    if (!hasAddedEmbedSpan(mutations)) return;
     this.sweepTimer = window.setTimeout(() => {
       this.sweepTimer = undefined;
       this.sweepDocument();
@@ -268,7 +316,7 @@ export class EmbedRenderer {
   private sweepDocument(): void {
     const view = this.plugin.app.workspace.getActiveViewOfType(MarkdownView);
     const sourcePath = view?.file?.path ?? "";
-    const spans = document.querySelectorAll<HTMLElement>("[class*='internal-embed']:not(.any-viewer-done)");
+    const spans = document.querySelectorAll<HTMLElement>(UNCLAIMED_EMBED_SELECTOR);
     for (const span of Array.from(spans)) {
       try {
         this.scheduleTakeover(span, { sourcePath } as MarkdownPostProcessorContext);
@@ -328,7 +376,10 @@ export class EmbedRenderer {
     // file extensions" is off (zip, office files, …).
     const file = app.metadataCache.getFirstLinkpathDest(src, ctx.sourcePath) ?? resolveByBasename(app, src, ctx.sourcePath);
     if (!file || !(file instanceof TFile)) {
-      console.warn(`[Any Viewer] embed "${src}" not found in vault — leaving Obsidian's own chip`);
+      if (!this.warnedSpans.has(span)) {
+        this.warnedSpans.add(span);
+        console.warn(`[Any Viewer] embed "${src}" not found in vault — leaving Obsidian's own chip`);
+      }
       return;
     }
 
@@ -344,7 +395,10 @@ export class EmbedRenderer {
       card: s.enableFallbackCard,
     });
     if (!kind) {
-      console.warn(`[Any Viewer] ".${ext}" not claimed (format toggle off or fallback card off) — skipping this embed`);
+      if (!this.warnedSpans.has(span)) {
+        this.warnedSpans.add(span);
+        console.warn(`[Any Viewer] ".${ext}" not claimed (format toggle off or fallback card off) — skipping this embed`);
+      }
       return;
     }
 

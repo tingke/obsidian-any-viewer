@@ -59,9 +59,13 @@ try {
   assert.equal(h2.type, "heading");
   assert.equal(h2.text, "第三章 结论");
   assert.equal(parseFragment("非功能需求", "pptx"), null); // pptx unchanged
-  // "page=abc" on docx: no longer null — degrades to a heading lookup that
-  // cannot resolve, i.e. the same whole-document fallback as before.
-  assert.equal(parseFragment("page=abc", "docx").type, "heading");
+  // "page=abc" on docx: an explicit page= prefix that fails to parse is
+  // UNPARSED, not a heading — null → whole-document fallback, without the
+  // futile 20-frame heading retry or the misleading "标题 page=abc" badge.
+  // Case-insensitive ("Page=") gets the same treatment.
+  assert.equal(parseFragment("page=abc", "docx"), null);
+  assert.equal(parseFragment("Page=3~x", "docx"), null);
+  // Non-page text still resolves as a heading.
   assert.equal(parseFragment("附录", "docx").type, "heading");
 
   // --- sheet forms ---

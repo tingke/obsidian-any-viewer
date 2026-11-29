@@ -52,6 +52,10 @@ export async function renderDocx(
  */
 export function buildDocxOutline(box: HTMLElement): DocxOutlineEntry[] {
   const pages = Array.from(box.querySelectorAll<HTMLElement>(".docx-wrapper > section.docx"));
+  // Page index per section node — a Map keeps this O(n); pages.indexOf() per
+  // heading would be O(pages × headings) on long documents.
+  const pageOf = new Map<HTMLElement, number>();
+  pages.forEach((el, i) => pageOf.set(el, i + 1));
   const entries: DocxOutlineEntry[] = [];
   for (const el of Array.from(box.querySelectorAll<HTMLElement>(".docx-wrapper p"))) {
     const m = HEADING_CLASS.exec(el.className);
@@ -59,8 +63,8 @@ export function buildDocxOutline(box: HTMLElement): DocxOutlineEntry[] {
     const text = (el.textContent ?? "").trim();
     if (!text) continue;
     const section = el.closest("section.docx");
-    const page = pages.indexOf(section as HTMLElement) + 1;
-    entries.push({ level: parseInt(m[1], 10), text, el, page: page > 0 ? page : 1 });
+    const page = section ? (pageOf.get(section as HTMLElement) ?? 1) : 1;
+    entries.push({ level: parseInt(m[1], 10), text, el, page });
   }
   return entries;
 }

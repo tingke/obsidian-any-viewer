@@ -14,6 +14,9 @@ export interface SheetRenderOpts {
   range?: CellRange;
   /** Fragment embeds scope to one region — hide the worksheet tab bar. */
   hideTabBar?: boolean;
+  /** Which channel renders: a tab has nowhere else to go, so the truncation
+   *  note must not tell the user to "open in a tab". */
+  scope?: "embed" | "tab";
 }
 
 const ExcelJS: typeof ExcelJSNS = ExcelJSNS;
@@ -131,7 +134,8 @@ async function renderWithExcelJS(container: HTMLElement, data: ArrayBuffer, T: P
   const show = async (ws: Worksheet) => {
     const gen = ++generation;
     content.empty();
-    await renderWorksheetExcelJS(content, ws, palette, T, opts?.range, () => gen === generation);
+    await renderWorksheetExcelJS(content, ws, palette, T, opts, () => gen === generation);
+    if (gen !== generation) return; // abandoned mid-build — don't tell search the DOM is final
     // Fired after the build so a re-run search sees the final DOM.
     content.dispatchEvent(new CustomEvent("any-viewer-content-replaced", { bubbles: true }));
   };
@@ -347,9 +351,10 @@ function yieldFrame(): Promise<void> {
  * valid while batches fill. `alive` returning false abandons the remaining
  * batches (sheet switched).
  */
-async function renderWorksheetExcelJS(content: HTMLElement, ws: Worksheet, palette: ThemePalette, T: Partial<Dict>, range?: CellRange, alive?: () => boolean): Promise<void> {
+async function renderWorksheetExcelJS(content: HTMLElement, ws: Worksheet, palette: ThemePalette, T: Partial<Dict>, opts?: SheetRenderOpts, alive?: () => boolean): Promise<void> {
   // Effective bounds: a fragment range slices the sheet (inclusive ends,
   // still clamped by MAX_ROWS/MAX_COLS). ec === 0 → row form, all columns.
+  const range = opts?.range;
   const maxRows = Math.min(ws.rowCount ?? 0, MAX_ROWS);
   const maxCols = Math.min(ws.columnCount ?? 0, MAX_COLS);
   const rStart = range ? Math.max(1, range.sr) : 1;
@@ -453,9 +458,13 @@ async function renderWorksheetExcelJS(content: HTMLElement, ws: Worksheet, palet
   }
 
   if (!range && ((ws.rowCount ?? 0) > MAX_ROWS || (ws.columnCount ?? 0) > MAX_COLS)) {
-    const note = T.truncated
-      ? T.truncated(MAX_ROWS, MAX_COLS)
-      : `Sheet too large — showing first ${MAX_ROWS} rows × ${MAX_COLS} columns (open in a tab to see everything)`;
+    // Channel-aware copy: inside a tab "open in a tab" would be nonsense.
+    const fallback =
+      opts?.scope === "tab"
+        ? `Sheet too large — rendering first ${MAX_ROWS} rows × ${MAX_COLS} columns`
+        : `Sheet too large — showing first ${MAX_ROWS} rows × ${MAX_COLS} columns (open in a tab to see everything)`;
+    const note =
+      (opts?.scope === "tab" ? T.truncatedTab?.(MAX_ROWS, MAX_COLS) : T.truncated?.(MAX_ROWS, MAX_COLS)) ?? fallback;
     content.createDiv({ cls: "any-viewer-sheet-truncated", text: note });
   }
 }
