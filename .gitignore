@@ -18,3 +18,5 @@ promo/*
 
 # accidental local install target of the lint toolchain (see scripts/lint-obsidian.mjs hint)
 .lint-tools/
+.agents
+skills-lock.json
