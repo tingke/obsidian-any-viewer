@@ -16,6 +16,17 @@ export type { RenderIntoOptions } from "./renderers";
 /** Hard cap for one renderer.run — a hung parse must not block the queue. */
 const RENDER_TIMEOUT_MS = 20_000;
 
+/**
+ * Grace window for queue cancellation (v0.7 R1): a queued embed whose host has
+ * been disconnected for LONGER than this at dequeue time is dropped. Shorter
+ * detachments must still render — reading mode detaches/reattaches sections
+ * and postprocessor fragments build while detached (13afbd0 lesson).
+ */
+const QUEUE_GRACE_MS = 3_000;
+
+/** Thrown when a queued render is dropped because its host is gone. */
+export class RenderCancelledError extends Error {}
+
 let renderChain: Promise<unknown> = Promise.resolve();
 
 /**
@@ -29,10 +40,20 @@ let renderChain: Promise<unknown> = Promise.resolve();
  * underlying render settles. Releasing early on timeout would let two
  * same-type parses run concurrently — the exact deadlock this queue exists
  * to prevent.
+ *
+ * `alive` (v0.7 R1) is checked at DEQUEUE time: a task that waited longer
+ * than QUEUE_GRACE_MS while its host stayed disconnected is cancelled instead
+ * of burning CPU + queue time on a viewport nobody is looking at.
  */
-function enqueueRender(task: () => Promise<void>, timeoutMs: number, label: string): Promise<void> {
+function enqueueRender(task: () => Promise<void>, timeoutMs: number, label: string, alive?: () => boolean): Promise<void> {
+  const enqueuedAt = Date.now();
   const gate = renderChain.then(() => {}, () => {});
-  const spawned = gate.then(task, task);
+  const spawned = gate.then(() => {
+    if (alive && !alive() && Date.now() - enqueuedAt > QUEUE_GRACE_MS) {
+      throw new RenderCancelledError(`host disconnected while queued: ${label}`);
+    }
+    return task();
+  });
   // The chain advances only when the UNDERLYING task settles, timeout or not.
   renderChain = spawned.then(() => undefined, () => undefined);
   return withTimeout(spawned, timeoutMs, label);
@@ -167,9 +188,17 @@ export async function renderFileInto(plugin: AnyViewerPlugin, host: HTMLElement,
     // queue; inline embeds serialize so same-type parses never deadlock.
     const run = () => renderer.render({ ...ctx, data });
     if (ctx.opts.direct) await withTimeout(run(), RENDER_TIMEOUT_MS, `${file.name} (${kind})`);
-    else await enqueueRender(run, RENDER_TIMEOUT_MS, `${file.name} (${kind})`);
+    else await enqueueRender(run, RENDER_TIMEOUT_MS, `${file.name} (${kind})`, () => host.isConnected);
     if (ctx.opts.locate) renderer.locate?.({ ...ctx, data });
   } catch (err) {
+    // v0.7 R1: dropped while queued — the embed left the viewport/pane during
+    // the whole wait. Leave the empty frame in place (removing it would re-trigger
+    // the takeover guard and churn the queue); no error card. Recovery is a
+    // note reload / pane re-render (test-note-v0.7.md TC-37).
+    if (err instanceof RenderCancelledError) {
+      loading.remove();
+      return;
+    }
     console.error("[Any Viewer] render failed:", err);
     loading.remove();
     // A timed-out (or late-failing) render still holds a reference to `stage`

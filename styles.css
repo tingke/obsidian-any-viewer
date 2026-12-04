@@ -625,7 +625,8 @@ settings:
 .any-viewer-header button:focus-visible,
 .any-viewer-tab:focus-visible,
 .any-viewer-card:focus-visible,
-.any-viewer-unavailable:focus-visible {
+.any-viewer-unavailable:focus-visible,
+.any-viewer-outline-item:focus-visible {
   outline: var(--av-focus-ring-width) solid var(--av-border-focus);
   outline-offset: var(--av-focus-ring-offset);
 }
@@ -1085,6 +1086,16 @@ settings:
   color: var(--av-text-secondary);
   font-size: var(--av-font-size-sm, 12px);
   font-variant-numeric: tabular-nums;
+}
+
+/* highlight-cap note (v0.6.1 T10): shown only while the 2000-hit cap is hit */
+.any-viewer-search-overflow {
+  flex: 0 1 auto;
+  color: var(--av-text-tertiary);
+  font-size: var(--av-font-size-xs, 11px);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .any-viewer-search-bar button {

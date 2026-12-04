@@ -3,11 +3,11 @@ import type AnyViewerPlugin from "./main";
 import { buildFileCard } from "./card";
 import { buildDocxOutline, findDocxHeading, renderDocx, type DocxOutlineEntry } from "./docx";
 import type { PageRange, ParsedFragment } from "./fragment";
-import { renderHtmlFrame, renderHtmlSource } from "./html";
+import { renderHtmlFrame, renderHtmlSource, createVaultAssetReader } from "./html";
 import type { ReadingPosition } from "./positions";
 import { renderPptx } from "./pptx";
 import { renderSheet, type SheetRenderOpts } from "./sheet";
-import { DOCX_EXTS, HTML_EXTS, PPTX_EXTS, SHEET_EXTS } from "./util";
+import { DOCX_EXTS, HTML_EXTS, PPTX_EXTS, SHEET_EXTS, pluginAbsolutePath } from "./util";
 import { t } from "./i18n";
 
 export type RenderKind = "docx" | "sheet" | "pptx" | "html" | "card";
@@ -189,6 +189,9 @@ export class SheetRenderer extends FileRenderer {
     // nowhere else to go, "open in a tab" would be nonsense there.
     const sheetOpts: SheetRenderOpts = opts ?? {};
     sheetOpts.scope = ctx.opts.locate ? "tab" : "embed";
+    // R3: ABSOLUTE plugin dir locates the lazily-required exceljs chunk
+    // (manifest.dir alone is vault-relative and require() can't resolve it)
+    sheetOpts.manifestDir = pluginAbsolutePath(ctx.plugin.app, ctx.plugin.manifest.dir ?? "") ?? undefined;
     await renderSheet(ctx.stage, ctx.file, ctx.data, t(ctx.plugin.settings), sheetOpts);
   }
 
@@ -264,6 +267,8 @@ export class HtmlRenderer extends FileRenderer {
       resourceUrl,
       scrollToId,
       extractElement,
+      // R4: sibling assets (style.css etc.) resolve through the vault first
+      readVaultAsset: createVaultAssetReader(ctx.plugin, ctx.file.path),
     });
   }
 

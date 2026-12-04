@@ -280,10 +280,21 @@ export class AnyViewerFileView extends FileView {
       const item = list.createDiv({ cls: `any-viewer-outline-item is-lvl-${Math.min(Math.max(entry.level, 1), 9)}` });
       item.createSpan({ cls: "any-viewer-outline-text", text: entry.text });
       if (entry.page) item.createSpan({ cls: "any-viewer-outline-page", text: String(entry.page) });
-      item.addEventListener("click", () => {
+      // Keyboard-reachable (v0.6.1 T9): role+tabindex+Enter/Space, same pattern
+      // as the embed header title (embed.ts). The visible text spans already
+      // give screen readers the label, so no aria-label here.
+      const jump = () => {
         list.querySelectorAll(".is-active").forEach((el) => el.removeClass("is-active"));
         item.addClass("is-active");
         entry.target.scrollIntoView({ block: "start" });
+      };
+      item.setAttribute("role", "button");
+      item.setAttribute("tabindex", "0");
+      item.addEventListener("click", jump);
+      item.addEventListener("keydown", (ev: KeyboardEvent) => {
+        if (ev.key !== "Enter" && ev.key !== " ") return;
+        ev.preventDefault();
+        jump();
       });
     }
   }

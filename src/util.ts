@@ -148,6 +148,14 @@ export function vaultAbsolutePath(app: App, file: TFile): string {
   return file.path;
 }
 
+/** Absolute filesystem path of the plugin folder (R3 lazy chunk); null on mobile. */
+export function pluginAbsolutePath(app: App, manifestDir: string): string | null {
+  if (app.vault.adapter instanceof FileSystemAdapter) {
+    return `${app.vault.adapter.getBasePath()}/${manifestDir}`;
+  }
+  return null;
+}
+
 /** Open a vault file with the OS default application. */
 export function openFileExternally(plugin: AnyViewerPlugin, file: TFile): void {
   const app = plugin.app;

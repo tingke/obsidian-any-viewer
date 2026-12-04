@@ -51,7 +51,10 @@ async function main() {
   const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
 
   const container = fakeEl("div");
-  await renderSheet(container, { extension: "xlsx" }, ab);
+  // R3: exceljs lives in the lazy chunk next to main.js — point the loader at
+  // the repo root so the e2e still exercises the styled exceljs path
+  const manifestDir = path.resolve(__dirname, "..");
+  await renderSheet(container, { extension: "xlsx" }, ab, undefined, { manifestDir });
 
   // collect all td inline styles from the fake tree
   const tds = [];

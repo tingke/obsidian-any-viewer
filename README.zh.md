@@ -15,7 +15,7 @@
 ## ✨ v0.6 新特性
 
 - **docx 大纲面板**：docx 标签页左侧显示 H1–H9 大纲树（含页码），点击跳转对应章节
-- **预览内搜索**：标签页内 `Ctrl/Cmd+F` 呼出搜索条（原生风格），高亮全部命中、计数、逐处跳转；快捷键可在「设置 → 快捷键」改绑
+- **预览内搜索**：标签页内 `Ctrl/Cmd+F` 呼出搜索条（原生风格），高亮命中、计数、逐处跳转（超大文档自动截断为前 2000 处并提示）；快捷键可在「设置 → 快捷键」改绑
 - **阅读位置记忆**：标签页会记住每个文件上次读到的位置与工作表，再次打开自动回到原处（片段定位优先，嵌入不参与）
 - **HTML 源码模式**：html 视图可在「阅读 / 源码」间一键切换，源码带语法高亮
 - **元素单提取**：`![[网页.html#hero]]` 只渲染该元素区块，而不是整个页面
@@ -31,10 +31,10 @@
 | 格式 | 渲染方式 |
 |---|---|
 | `.docx` | 高保真渲染（保留样式、分页、页眉页脚），基于 [docx-preview](https://github.com/VolodymyrBaydalka/docxjs) |
-| `.xlsx` `.xlsm` | **真实单元格样式渲染**：填充色（含主题色/tint）、字体、边框、对齐、合并单元格、列宽行高、数字格式，基于 [exceljs](https://github.com/exceljs/exceljs) |
+| `.xlsx` `.xlsm` | **真实单元格样式渲染**：填充色（含主题色/tint）、字体、边框、对齐、合并单元格、列宽行高、数字格式，基于 [exceljs](https://github.com/exceljs/exceljs)（桌面按需加载；移动端回退为无样式的纯表格渲染） |
 | `.xls` `.csv` `.tsv` | 表格渲染 + 多工作表标签切换，基于 [SheetJS](https://sheetjs.com/) |
 | `.pptx` | 幻灯片渲染（图片型幻灯片还原度高），基于 [pptx-preview](https://www.npmjs.com/package/pptx-preview) |
-| `.html` `.htm` | 沙箱 iframe 渲染（srcdoc + 内联样式表，可配置是否允许脚本） |
+| `.html` `.htm` | 沙箱 iframe 渲染（srcdoc + 兄弟样式表内联，可配置是否允许脚本） |
 
 ![多格式混排](https://raw.githubusercontent.com/tingke/obsidian-any-viewer/main/promo/assets/static-mixed-embeds.png)
 

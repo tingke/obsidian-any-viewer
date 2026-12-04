@@ -1,9 +1,9 @@
-import * as ExcelJSNS from "exceljs";
 import type { Cell, CellValue, Color, Workbook, Worksheet } from "exceljs";
 import * as XLSX from "xlsx";
 import { TFile } from "obsidian";
 import * as JSZipNS from "jszip";
 import { Dict } from "./i18n";
+import { loadExcelJS } from "./exceljs-lazy";
 import type { CellRange } from "./fragment";
 
 /** Display-syntax options threaded from `![[book.xlsx#Sheet2!A1:D10]]` fragments. */
@@ -17,9 +17,10 @@ export interface SheetRenderOpts {
   /** Which channel renders: a tab has nowhere else to go, so the truncation
    *  note must not tell the user to "open in a tab". */
   scope?: "embed" | "tab";
+  /** ABSOLUTE plugin dir for the lazy exceljs chunk (R3); absent → SheetJS fallback. */
+  manifestDir?: string;
 }
 
-const ExcelJS: typeof ExcelJSNS = ExcelJSNS;
 const JSZip: typeof JSZipNS = JSZipNS;
 
 const MAX_ROWS = 2000;
@@ -87,12 +88,17 @@ export async function renderSheet(container: HTMLElement, file: TFile, data: Arr
   const emptySheet = T.emptySheet ?? "(empty sheet)";
   const ext = (file.extension ?? "").toLowerCase();
   if (ext === "xlsx" || ext === "xlsm") {
-    try {
-      await renderWithExcelJS(container, data, T, opts);
-      return;
-    } catch (err) {
-      console.warn("[Any Viewer] exceljs render failed, falling back to SheetJS:", err);
-      container.empty();
+    // R3: exceljs loads lazily per plugin dir — null (mobile, missing chunk,
+    // smoke env) skips straight to the plain SheetJS renderer.
+    const ExcelJS = await loadExcelJS(opts?.manifestDir);
+    if (ExcelJS) {
+      try {
+        await renderWithExcelJS(container, data, T, opts, ExcelJS);
+        return;
+      } catch (err) {
+        console.warn("[Any Viewer] exceljs render failed, falling back to SheetJS:", err);
+        container.empty();
+      }
     }
   }
   renderWithSheetJS(container, data, emptyWorkbook, emptySheet, opts);
@@ -100,7 +106,7 @@ export async function renderSheet(container: HTMLElement, file: TFile, data: Arr
 
 /* ---------------- exceljs (styled) ---------------- */
 
-async function renderWithExcelJS(container: HTMLElement, data: ArrayBuffer, T: Partial<Dict>, opts?: SheetRenderOpts): Promise<void> {
+async function renderWithExcelJS(container: HTMLElement, data: ArrayBuffer, T: Partial<Dict>, opts: SheetRenderOpts | undefined, ExcelJS: typeof import("exceljs")): Promise<void> {
   // Theme colors must be read before exceljs touches the buffer.
   const palette = await loadThemePalette(data);
   const wb: Workbook = new ExcelJS.Workbook();

@@ -2,6 +2,26 @@
 
 记录 Any Viewer 的所有重要变更，格式参考 Keep a Changelog；版本号与 `manifest.json` 一致。
 
+## 0.7.0 — 2026-12-04
+
+### 性能
+
+- **启动体积砍半**：exceljs 拆为独立 chunk（`exceljs.js`，约 0.9MB），main.js 2.9MB → 2.0MB；首次打开表格时才加载（桌面）。移动端无 Node runtime，自动回退为 SheetJS 渲染（表格照常、无主题样式）
+- **渲染队列取消**：排队等待超过 3s 宽限期且宿主已离开文档的嵌入直接丢弃（撤 spinner、无错误卡片）——30 个嵌入的长笔记滚动时，滚走的嵌入不再消耗 CPU 与队列时间；detached 阶段渲染行为不变（13afbd0 教训）
+
+### 安全
+
+- **HTML iframe 沙箱收紧**：移除 `allow-same-origin`——此前 `allow-scripts + allow-same-origin` 并存，沙箱可自摘；高度自适应与 `#元素id` 定位改为 srcdoc 注入报告脚本 postMessage 上报，父窗口按消息来源校验。关闭「允许 HTML 运行脚本」时降级为固定高度
+
+### 修复
+
+- **HTML 兄弟资源内联**：`page.html + style.css` 这类相对路径样式表现在先按 vault 路径解析内联（requestUrl 读不了 `app://` 资源导致样式整体丢失的场景修复）；外部 URL 仍走 requestUrl
+- **搜索高亮命中上限**：2000×80 实表基准（无头 Chrome 真实时钟）显示宽泛词 3–5 万命中时全量替换耗时 455–886ms，远超可接受帧预算；命中现封顶 2000 处（封顶后最坏 ~176ms），计数显示 `1 / 2000+`，搜索条出现「结果过多，仅高亮前 2000 处」提示（zh/en 双包）
+
+### 交互
+
+- **大纲条目键盘可达**：docx 大纲侧栏条目补 `role="button"` + `tabindex="0"`，Enter / Space 与点击等效，补焦点环样式——键盘用户此前无法使用大纲跳转
+
 ## 0.6.1 — 2026-11-29
 
 性能与健壮性优化包。

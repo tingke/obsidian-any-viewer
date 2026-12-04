@@ -48,6 +48,8 @@ type Dict = {
   searchPrev: string;
   searchNext: string;
   searchClose: string;
+  /** Highlight-cap note (v0.6.1 T10), shown while the cap is hit. */
+  searchOverflow: (max: number) => string;
   // html source/reading toggle (v0.6 T3.1)
   viewSource: string;
   viewReading: string;
@@ -129,6 +131,7 @@ const zh: Dict = {
   searchPrev: "上一处 (Shift+Enter)",
   searchNext: "下一处 (Enter)",
   searchClose: "关闭搜索 (Esc)",
+  searchOverflow: (max) => `结果过多，仅高亮前 ${max} 处`,
   viewSource: "查看源码",
   viewReading: "返回阅读模式",
   settingsInsert: "插入",
@@ -208,6 +211,7 @@ const en: Dict = {
   searchPrev: "Previous match (Shift+Enter)",
   searchNext: "Next match (Enter)",
   searchClose: "Close search (Esc)",
+  searchOverflow: (max) => `Too many results — only the first ${max} are highlighted`,
   viewSource: "View source",
   viewReading: "Back to reading mode",
   settingsInsert: "Insertion",

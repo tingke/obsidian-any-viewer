@@ -11,10 +11,25 @@ import type { Dict } from "./i18n";
 const HIT_CLASS = "any-viewer-search-hit";
 const CURRENT_CLASS = "is-current";
 
-/** Highlight every case-insensitive occurrence of `query` inside `root`. */
-function highlightMatches(root: HTMLElement, query: string): HTMLElement[] {
+/**
+ * Highlight cap (v0.6.1 T10). Benchmark (headless Chrome, real clock, a full
+ * 2000×80 sheet = 160k text nodes): the TreeWalker walk alone costs ~70ms,
+ * but replacing a wide query's 32k–51k hits costs ~450–890ms — far over a
+ * reasonable frame budget. ~12µs per replaced hit ⇒ 2000 hits ≈ 100ms total,
+ * which is also plenty for jump navigation. Overflow shows a note in the bar.
+ */
+const MAX_HITS = 2000;
+
+export interface HighlightResult {
+  hits: HTMLElement[];
+  /** true when the cap cut the run short (more matches exist than MAX_HITS). */
+  overflow: boolean;
+}
+
+/** Highlight case-insensitive occurrences of `query` inside `root`, capped at MAX_HITS. */
+function highlightMatches(root: HTMLElement, query: string): HighlightResult {
   const needle = query.toLowerCase();
-  if (!needle) return [];
+  if (!needle) return { hits: [], overflow: false };
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
     acceptNode(node) {
       const parent = node.parentElement;
@@ -27,15 +42,26 @@ function highlightMatches(root: HTMLElement, query: string): HTMLElement[] {
     },
   });
   const hits: HTMLElement[] = [];
+  let overflow = false;
   const nodes: Text[] = [];
   while (walker.nextNode()) nodes.push(walker.currentNode as Text);
   for (const textNode of nodes) {
+    // check before starting a node: one text node (a cell) is small, so the
+    // cap overshoot per node is negligible and the fragment stays consistent
+    if (hits.length >= MAX_HITS) {
+      overflow = true;
+      break;
+    }
     const value = textNode.nodeValue ?? "";
     const lower = value.toLowerCase(); // hoisted — indexOf re-queries it per hit
     const frag = createFragment();
     let last = 0;
     let idx = lower.indexOf(needle);
     while (idx >= 0) {
+      if (hits.length >= MAX_HITS) {
+        overflow = true;
+        break;
+      }
       if (idx > last) frag.appendChild(document.createTextNode(value.slice(last, idx)));
       const mark = createEl("mark");
       mark.className = HIT_CLASS;
@@ -48,7 +74,7 @@ function highlightMatches(root: HTMLElement, query: string): HTMLElement[] {
     if (last < value.length) frag.appendChild(document.createTextNode(value.slice(last)));
     textNode.parentNode?.replaceChild(frag, textNode);
   }
-  return hits;
+  return { hits, overflow };
 }
 
 /** Unwrap every highlight under `root` and normalize the text nodes back. */
@@ -82,6 +108,7 @@ export function createSearchBar(resolveRoot: () => HTMLElement | null, T: Dict):
   let open = false;
   let marks: HTMLElement[] = [];
   let current = -1;
+  let overflow = false;
   let debounce = 0;
 
   const el = createDiv({ cls: "any-viewer-search-bar any-viewer-hidden" });
@@ -95,6 +122,12 @@ export function createSearchBar(resolveRoot: () => HTMLElement | null, T: Dict):
     attr: { type: "text", spellcheck: false, placeholder: T.searchPlaceholder, "aria-label": T.searchPlaceholder },
   });
   const count = el.createSpan({ cls: "any-viewer-search-count" });
+  // "too many results" note (v0.6.1 T10) — only visible while the cap is hit
+  const overflowNote = el.createSpan({
+    cls: "any-viewer-search-overflow any-viewer-hidden",
+    text: T.searchOverflow(MAX_HITS),
+    attr: { role: "status" },
+  });
   const prevBtn = el.createEl("button", { cls: "clickable-icon", attr: { "aria-label": T.searchPrev } });
   prevBtn.appendChild(getIcon("arrow-up") as unknown as HTMLElement);
   const nextBtn = el.createEl("button", { cls: "clickable-icon", attr: { "aria-label": T.searchNext } });
@@ -103,8 +136,10 @@ export function createSearchBar(resolveRoot: () => HTMLElement | null, T: Dict):
   closeBtn.appendChild(getIcon("x") as unknown as HTMLElement);
 
   const updateCount = () => {
-    // native-style: stay silent until there is a query
-    count.setText(!marks.length && !input.value.trim() ? "" : marks.length ? `${current + 1} / ${marks.length}` : "0 / 0");
+    // native-style: stay silent until there is a query; "2000+" while capped
+    const total = overflow ? `${MAX_HITS}+` : String(marks.length);
+    count.setText(!marks.length && !input.value.trim() ? "" : marks.length ? `${current + 1} / ${total}` : "0 / 0");
+    overflowNote.toggleClass("any-viewer-hidden", !overflow);
   };
 
   const setCurrent = (index: number) => {
@@ -129,10 +164,13 @@ export function createSearchBar(resolveRoot: () => HTMLElement | null, T: Dict):
     }
     const query = input.value.trim();
     if (!root || !query) {
+      overflow = false;
       setCurrent(-1);
       return;
     }
-    marks = highlightMatches(root, query);
+    const result = highlightMatches(root, query);
+    marks = result.hits;
+    overflow = result.overflow;
     setCurrent(marks.length ? 0 : -1);
   };
 
@@ -180,6 +218,7 @@ export function createSearchBar(resolveRoot: () => HTMLElement | null, T: Dict):
     if (root) clearMatches(root);
     marks = [];
     current = -1;
+    overflow = false;
     el.addClass("any-viewer-hidden");
   }
 

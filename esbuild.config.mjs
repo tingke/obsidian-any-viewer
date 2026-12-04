@@ -21,7 +21,7 @@ const nodeBuiltins = [
 
 /**
  * Static plugin review flags runtime code-generation patterns. The bundled
- * dependencies contain three such patterns, all unreachable fallback branches:
+ * dependencies contain two such patterns, all unreachable fallback branches:
  *  1. setImmediate polyfill (exceljs/pptx-preview): `new Function("string")`
  *     conversion — callers always pass functions; native setImmediate exists
  *     in Obsidian anyway.
@@ -29,29 +29,41 @@ const nodeBuiltins = [
  *     always available in Electron, so this branch never runs.
  * Rewrite them to equivalent, non-evaluating code. Behavior is unchanged
  * (the paths are dead), and the plugin contains no runtime code generation.
+ * Regex-based because the minified argument names shift between builds.
  */
 function neutralizeDeadReviewPatterns(file) {
   let source = fs.readFileSync(file, "utf8");
-  const replacements = [
-    ['createElement("script")', 'createElement("span")'],
-    ['new Function(""+m)', "(function(){})"],
-    ['new Function(""+F)', "(function(){})"],
-    ['new Function(""+R)', "(function(){})"],
-    ['new Function("return ("+e+");")()', "JSON.parse(e)"],
-  ];
   let total = 0;
-  for (const [from, to] of replacements) {
-    const parts = source.split(from);
-    if (parts.length > 1) {
-      total += parts.length - 1;
-      source = parts.join(to);
-    }
-  }
+  // dead script-element creation in the setImmediate polyfill
+  const scriptHits = source.split('createElement("script")').length - 1;
+  total += scriptHits;
+  source = source.split('createElement("script")').join('createElement("span")');
+  // setImmediate string-arg conversion: callers always pass functions
+  source = source.replace(/new Function\(""\+([A-Za-z$_][\w$]*)\)/g, () => {
+    total++;
+    return "(function(){})";
+  });
+  // echarts JSON fallback: JSON.parse always available in Electron
+  source = source.replace(/new Function\("return \("\+([A-Za-z$_][\w$]*)\+"\);"\)\(\)/g, (_m, v) => {
+    total++;
+    return `JSON.parse(${v})`;
+  });
   if (total > 0) {
     fs.writeFileSync(file, source);
     console.log(`post-build: neutralized ${total} dead code-generation patterns in ${file}`);
   }
 }
+
+// The pattern rewriter is per-output-file (R3: main.js AND the lazy exceljs.js
+// chunk both carry dependency code that must stay review-clean).
+const neutralizePlugin = (outfile) => ({
+  name: "neutralize-dead-review-patterns",
+  setup(build) {
+    build.onEnd(() => {
+      neutralizeDeadReviewPatterns(outfile);
+    });
+  },
+});
 
 const context = await esbuild.context({
   banner: { js: banner },
@@ -81,21 +93,33 @@ const context = await esbuild.context({
   treeShaking: true,
   outfile: "main.js",
   minify: prod,
-  plugins: [
-    {
-      name: "neutralize-dead-review-patterns",
-      setup(build) {
-        build.onEnd(() => {
-          neutralizeDeadReviewPatterns("main.js");
-        });
-      },
-    },
-  ],
+  plugins: [neutralizePlugin("main.js")],
+});
+
+// Lazy exceljs chunk (v0.7 R3): built standalone, shipped as exceljs.js next
+// to main.js, require()d on the first sheet render (src/exceljs-lazy.ts).
+// platform=browser lets exceljs's own browser shims inline instead of the
+// node builtins main.js keeps external.
+const chunkContext = await esbuild.context({
+  banner: { js: banner },
+  entryPoints: ["scripts/exceljs-chunk.cjs"],
+  bundle: true,
+  platform: "browser",
+  format: "cjs",
+  target: "es2022",
+  logLevel: "info",
+  sourcemap: prod ? false : "inline",
+  treeShaking: true,
+  outfile: "exceljs.js",
+  minify: prod,
+  plugins: [neutralizePlugin("exceljs.js")],
 });
 
 if (prod) {
   await context.rebuild();
+  await chunkContext.rebuild();
   process.exit(0);
 } else {
   await context.watch();
+  await chunkContext.watch();
 }

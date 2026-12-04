@@ -5,7 +5,7 @@
  *   npm run deploy
  *   ANY_VIEWER_VAULT=/path/to/vault npm run deploy   # override target vault
  *
- * Deploys main.js / manifest.json / styles.css to
+ * Deploys main.js / manifest.json / styles.css / exceljs.js to
  *   <vault>/.obsidian/plugins/any-viewer/
  * (create the folder if missing; Obsidian picks the plugin up on next reload)
  */
@@ -16,13 +16,23 @@ const vault =
   process.env.ANY_VIEWER_VAULT ?? "/Users/tingke/Documents/Obsidian/Markdown";
 const dest = path.join(vault, ".obsidian", "plugins", "any-viewer");
 const root = path.resolve(__dirname, "..");
-const FILES = ["main.js", "manifest.json", "styles.css"];
+// exceljs.js = lazy chunk (v0.7 R3); optional at deploy time only if the
+// build hasn't produced it yet — a missing chunk degrades to SheetJS at runtime
+const FILES = ["main.js", "manifest.json", "styles.css", "exceljs.js"];
 
 async function main() {
   await mkdir(dest, { recursive: true });
   for (const file of FILES) {
-    await cp(path.join(root, file), path.join(dest, file));
-    console.log(`deploy: ${file} → ${dest}`);
+    try {
+      await cp(path.join(root, file), path.join(dest, file));
+      console.log(`deploy: ${file} → ${dest}`);
+    } catch (err) {
+      if (file === "exceljs.js") {
+        console.warn(`deploy: exceljs.js missing (build first) — vault will fall back to SheetJS`);
+        continue;
+      }
+      throw err;
+    }
   }
 }
 

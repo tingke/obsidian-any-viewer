@@ -15,7 +15,7 @@ An Obsidian plugin to **insert and preview any file type** inside your notes —
 ## ✨ What's new in v0.6
 
 - **docx outline panel**: an H1–H9 outline tree (with page numbers) beside docx tabs — click to jump to a section
-- **In-document search**: `Ctrl/Cmd+F` inside tabs opens a native-style search bar with highlighting, match count and jump navigation; rebindable under Settings → Hotkeys
+- **In-document search**: `Ctrl/Cmd+F` inside tabs opens a native-style search bar with highlighting, match count and jump navigation (huge documents cap at the first 2000 matches with a notice); rebindable under Settings → Hotkeys
 - **Reading position memory**: tabs remember where you left off (and which worksheet you were on) and restore it on reopen. Fragment locate always wins; embeds never participate
 - **HTML source mode**: flip any HTML view between rendered and syntax-highlighted source
 - **Single-element extraction**: `![[page.html#hero]]` renders just that element instead of the whole page
@@ -31,10 +31,10 @@ An Obsidian plugin to **insert and preview any file type** inside your notes —
 | Format | Rendering |
 |---|---|
 | `.docx` | High-fidelity rendering (styles, page breaks, headers/footers) via [docx-preview](https://github.com/VolodymyrBaydalka/docxjs) |
-| `.xlsx` `.xlsm` | **Real cell styling**: fills (incl. theme colors & tint), fonts, borders, alignment, merged cells, column widths, row heights, number formats via [exceljs](https://github.com/exceljs/exceljs) |
+| `.xlsx` `.xlsm` | **Real cell styling**: fills (incl. theme colors & tint), fonts, borders, alignment, merged cells, column widths, row heights, number formats via [exceljs](https://github.com/exceljs/exceljs) (loaded on demand on desktop; mobile falls back to unstyled tables) |
 | `.xls` `.csv` `.tsv` | Table rendering with sheet tabs via [SheetJS](https://sheetjs.com/) |
 | `.pptx` | Slide rendering (great for image-based decks) via [pptx-preview](https://www.npmjs.com/package/pptx-preview) |
-| `.html` `.htm` | Sandboxed iframe (srcdoc with inlined stylesheets; script execution configurable) |
+| `.html` `.htm` | Sandboxed iframe (srcdoc with sibling stylesheets inlined; script execution configurable) |
 
 ![Mixed embeds](https://raw.githubusercontent.com/tingke/obsidian-any-viewer/main/promo/assets/static-mixed-embeds.png)
 

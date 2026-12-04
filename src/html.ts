@@ -3,6 +3,42 @@ import type AnyViewerPlugin from "./main";
 import type { Dict } from "./i18n";
 
 /**
+ * Build a resolver for assets referenced RELATIVELY by an HTML file (R4):
+ * `dirname(htmlPath) + href` normalized (posix, no node:path — mobile-safe),
+ * looked up in the vault. Returns the CSS text, or null when the vault has no
+ * such file (caller falls back to requestUrl on the absolutized URL).
+ * requestUrl cannot read `app://` resource URLs reliably — a vault lookup
+ * first is what makes "html + sibling style.css" actually style.
+ */
+export function createVaultAssetReader(plugin: AnyViewerPlugin, htmlPath: string): (rel: string) => Promise<string | null> {
+  const dir = htmlPath.slice(0, htmlPath.lastIndexOf("/") + 1);
+  return async (rel: string) => {
+    try {
+      let decoded = rel;
+      try {
+        decoded = decodeURIComponent(rel);
+      } catch {
+        /* keep raw */
+      }
+      // normalize "./x", "a/../b", leading "/" against the html file's folder
+      const parts: string[] = [];
+      for (const seg of decoded.split("/")) {
+        if (!seg || seg === ".") continue;
+        if (seg === "..") parts.pop();
+        else parts.push(seg);
+      }
+      if (!parts.length) return null;
+      const f = plugin.app.vault.getAbstractFileByPath(dir + parts.join("/"));
+      if (!(f instanceof TFile)) return null;
+      return await plugin.app.vault.read(f);
+    } catch (err) {
+      console.warn("[Any Viewer] vault asset lookup failed", rel, String(err));
+      return null;
+    }
+  };
+}
+
+/**
  * Renders an HTML file inside a sandboxed iframe built with `srcdoc`.
  *
  * A plain `src` iframe is blocked by Obsidian's preview CSP (`frame-src 'none'`),
@@ -10,14 +46,17 @@ import type { Dict } from "./i18n";
  * the embed into the iframe). So, following the approach proven by
  * mnaoumov/obsidian-embed-html:
  *  1. parse the document, absolutize relative asset URLs against the vault
- *     resource URL, inline every external stylesheet;
- *  2. set the processed markup as the iframe's `srcdoc`;
- *  3. size the frame to the rendered content (capped by max height).
+ *     resource URL, inline every external stylesheet (R4: relative hrefs
+ *     resolve through the vault FIRST, then requestUrl);
+ *  2. set the processed markup as the iframe's `srcdoc` — sandboxed WITHOUT
+ *     allow-same-origin (R2), so the frame can never touch the plugin document;
+ *  3. size the frame via postMessage size reports from an injected reporter
+ *     script, capped by max height (fixed fallback when scripts are off).
  */
 export async function renderHtmlFrame(
   container: HTMLElement,
   data: ArrayBuffer,
-  opts: { allowScripts: boolean; height?: number; width?: number; maxHeight?: number; resourceUrl?: string; scrollToId?: string; extractElement?: string }
+  opts: { allowScripts: boolean; height?: number; width?: number; maxHeight?: number; resourceUrl?: string; scrollToId?: string; extractElement?: string; readVaultAsset?: (rel: string) => Promise<string | null> }
 ): Promise<void> {
   const text = new TextDecoder().decode(data);
   const parsed = new DOMParser().parseFromString(text, "text/html");
@@ -36,23 +75,32 @@ export async function renderHtmlFrame(
   };
   const isExternal = (u: string) => /^(https?:|data:|blob:|app:)/i.test(u);
 
-  // absolutize relative asset URLs (srcdoc inherits app://obsidian.md as base)
-  parsed.querySelectorAll("img[src], script[src], source[src], video[src], audio[src], track[src]").forEach((el) => {
-    const s = el.getAttribute("src");
-    if (s && !isExternal(s)) el.setAttribute("src", absolute(s));
-  });
-  parsed.querySelectorAll("link[href]").forEach((el) => {
-    const h = el.getAttribute("href");
-    if (h && !isExternal(h)) el.setAttribute("href", absolute(h));
-  });
-
-  // external stylesheets are CSP-blocked inside the iframe — inline them
+  // Inline stylesheets BEFORE the absolutize pass (v0.7 R4 hotfix): the pass
+  // rewrites `<link href>` into `app://…`, which isExternal() then treats as
+  // external — the vault branch never saw a relative path, and requestUrl
+  // can't read `app://` either, so sibling stylesheets died bare.
+  // R4: relative hrefs resolve against the VAULT first (requestUrl can't read
+  // `app://` reliably); external http(s) hrefs keep the requestUrl path.
   const links = Array.from(parsed.querySelectorAll('link[rel="stylesheet"][href]'));
   await Promise.all(
     links.map(async (link) => {
       const href = link.getAttribute("href")!;
+      if (!isExternal(href) && opts.readVaultAsset) {
+        try {
+          const css = await opts.readVaultAsset(href);
+          if (css !== null) {
+            const style = createEl("style");
+            style.textContent = css;
+            link.replaceWith(parsed.importNode(style, true));
+            return;
+          }
+        } catch (err) {
+          console.warn("[Any Viewer] vault stylesheet inline failed", href, String(err));
+          /* fall through to requestUrl */
+        }
+      }
       try {
-        const response = await requestUrl(href);
+        const response = await requestUrl(absolute(href));
         const style = createEl("style");
         style.textContent = response.text;
         link.replaceWith(parsed.importNode(style, true));
@@ -62,6 +110,18 @@ export async function renderHtmlFrame(
       }
     })
   );
+
+  // absolutize relative asset URLs (srcdoc inherits app://obsidian.md as base).
+  // Runs AFTER stylesheet inlining so the vault branch above sees raw relative
+  // hrefs; remaining links/images/scripts go through the resource URL.
+  parsed.querySelectorAll("img[src], script[src], source[src], video[src], audio[src], track[src]").forEach((el) => {
+    const s = el.getAttribute("src");
+    if (s && !isExternal(s)) el.setAttribute("src", absolute(s));
+  });
+  parsed.querySelectorAll("link[href]").forEach((el) => {
+    const h = el.getAttribute("href");
+    if (h && !isExternal(h)) el.setAttribute("href", absolute(h));
+  });
 
   // `#元素id` frag semantics (v0.6 T3.2): keep ONLY the target element in the
   // body — <head> styles survive so the fragment keeps its styling context.
@@ -77,7 +137,11 @@ export async function renderHtmlFrame(
     }
   }
 
-  const sandbox = ["allow-forms", "allow-popups", "allow-modals", "allow-same-origin"];
+  // R2 security: no `allow-same-origin` — `allow-scripts` alone means the
+  // frame runs on an opaque origin and can no longer touch the plugin
+  // document (the old pair let sandboxed JS strip its own sandbox). Sizing
+  // and `#元素id` scrolling therefore cross the boundary via postMessage.
+  const sandbox = ["allow-forms", "allow-popups", "allow-modals"];
   if (opts.allowScripts) sandbox.push("allow-scripts");
 
   const frame = container.createEl("iframe", {
@@ -89,51 +153,69 @@ export async function renderHtmlFrame(
   frame.setAttribute("sandbox", sandbox.join(" "));
   if (opts.width) frame.style.width = `${opts.width}px`;
 
+  // Fixed fallback until the first size report arrives — and permanently when
+  // scripts are off (no reporter exists to ask).
+  const fallbackHeight = opts.height ?? Math.min(opts.maxHeight ?? 400, 400);
+  frame.style.height = `${fallbackHeight}px`;
+
+  // Sandbox-safe sizing reporter: runs inside the frame, reports scrollHeight
+  // on load/resize/element growth, and executes scroll commands for the
+  // `#元素id` locate semantics. Injected only when scripts are allowed.
+  if (opts.allowScripts) {
+    const reporter = [
+      "(function(){",
+      'var send=function(){parent.postMessage({type:"any-viewer-html-size",',
+      "height:Math.max(document.documentElement.scrollHeight,document.body?document.body.scrollHeight:0)},\"*\")};",
+      'window.addEventListener("load",send);',
+      'document.addEventListener("DOMContentLoaded",send);',
+      'window.addEventListener("resize",send);',
+      "if(window.ResizeObserver){var ro=new ResizeObserver(send);",
+      "ro.observe(document.documentElement);if(document.body)ro.observe(document.body);}",
+      'window.addEventListener("message",function(ev){var d=ev.data||{};',
+      'if(d.type==="any-viewer-html-scroll"&&d.id){var el=document.getElementById(d.id);',
+      'if(el)el.scrollIntoView({block:"start"});}});',
+      "send();",
+      "})();",
+    ].join("");
+    const script = createEl("script");
+    script.textContent = reporter;
+    parsed.body.appendChild(parsed.importNode(script, true));
+  }
+
   // `srcdoc` carries the markup on the element itself, so re-attaching the
   // iframe (e.g. when Obsidian re-renders the note) reloads it cleanly.
   frame.srcdoc = `<!DOCTYPE html>${parsed.documentElement.outerHTML}`;
 
-  // Size the frame: explicit height hint wins; otherwise fit the content,
-  // capped by the embed max height.
-  frame.addEventListener("load", () => {
-    const apply = () => {
-      if (opts.height) {
-        frame.style.height = `${opts.height}px`;
-        return;
-      }
-      const docEl = frame.contentDocument?.documentElement;
-      if (!docEl) return;
-      const h = Math.max(docEl.scrollHeight, frame.contentDocument?.body?.scrollHeight ?? 0);
-      const capped = opts.maxHeight ? Math.min(h, opts.maxHeight) : h;
-      frame.style.height = `${Math.max(Math.ceil(capped), 120)}px`;
-    };
-    apply();
-    // Display-syntax fragment `#element-id` (srcdoc is same-origin, so the
-    // frame's document is directly reachable). Silent when not found.
-    if (opts.scrollToId) {
-      try {
-        frame.contentDocument?.getElementById(opts.scrollToId)?.scrollIntoView({ block: "start" });
-      } catch (err) {
-        console.warn("[Any Viewer] fragment scroll failed", err);
-      }
+  // Parent side of the size channel: accept reports only from THIS frame's
+  // window — sandboxed frames have opaque origins, so event.origin is "null"
+  // and useless for validation.
+  const onMessage = (ev: MessageEvent) => {
+    if (ev.source !== frame.contentWindow) return;
+    // an explicit height hint always wins (embed size syntax / tab viewport),
+    // matching the pre-postMessage behavior
+    if (opts.height) return;
+    const d = ev.data as { type?: string; height?: number } | null;
+    if (!d || d.type !== "any-viewer-html-size") return;
+    const h = Number(d.height);
+    if (!Number.isFinite(h) || h <= 0) return;
+    const capped = opts.maxHeight ? Math.min(h, opts.maxHeight) : h;
+    frame.style.height = `${Math.max(Math.ceil(capped), 120)}px`;
+  };
+  window.addEventListener("message", onMessage);
+  // Same teardown pattern as the old reaper: the stage may be emptied while
+  // still connected (source/reading toggles) — poll until the frame is gone.
+  const reaper = window.setInterval(() => {
+    if (!container.isConnected || !frame.isConnected) {
+      window.removeEventListener("message", onMessage);
+      window.clearInterval(reaper);
     }
-    try {
-      const docEl = frame.contentDocument?.documentElement;
-      const body = frame.contentDocument?.body;
-      const observer = new ResizeObserver(() => apply());
-      if (docEl) observer.observe(docEl);
-      if (body) observer.observe(body);
-      // The frame check matters: source/reading toggles empty the stage while
-      // it stays connected, which used to leak one interval per toggle.
-      const reaper = window.setInterval(() => {
-        if (!container.isConnected || !frame.isConnected) {
-          observer.disconnect();
-          window.clearInterval(reaper);
-        }
-      }, 10_000);
-    } catch (err) {
-      console.warn("[Any Viewer] iframe height observation unavailable", err);
-      /* fixed sizing still applies */
+  }, 10_000);
+
+  frame.addEventListener("load", () => {
+    // `#元素id` locate semantics cross the sandbox as a command — silent when
+    // scripts are off or the id doesn't exist.
+    if (opts.allowScripts && opts.scrollToId) {
+      frame.contentWindow?.postMessage({ type: "any-viewer-html-scroll", id: opts.scrollToId }, "*");
     }
   });
 }
@@ -235,6 +317,7 @@ export async function toggleHtmlView(
       maxHeight: opts.maxHeight,
       resourceUrl: plugin.app.vault.getResourcePath(file),
       extractElement: opts.extractElement,
+      readVaultAsset: createVaultAssetReader(plugin, file.path),
     });
   }
 }

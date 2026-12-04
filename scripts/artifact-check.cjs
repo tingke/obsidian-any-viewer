@@ -16,9 +16,23 @@ globalThis.document = globalThis.document || {
   body: { appendChild() {}, removeChild() {} },
   documentElement: { style: {} },
   addEventListener() {},
+  // embed sweep queries the whole document at register time
+  querySelectorAll: () => [],
+  querySelector: () => null,
 };
 globalThis.navigator = globalThis.navigator || { userAgent: "node" };
 globalThis.requestAnimationFrame = (cb) => setTimeout(() => cb(0), 0);
+// onload registers observers (embed sweep guard, style-settings sweep)
+globalThis.MutationObserver = globalThis.MutationObserver || class {
+  observe() {}
+  disconnect() {}
+  takeRecords() { return []; }
+};
+globalThis.ResizeObserver = globalThis.ResizeObserver || class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
 
 const stubPath = require.resolve("./obsidian-stub.cjs");
 const origResolve = Module._resolveFilename;
@@ -31,7 +45,10 @@ const fakeApp = {
   workspace: {
     on: () => ({}),
     offref: () => {},
+    // onload fires "parse-style-settings" (style-settings integration)
+    trigger: () => {},
     getActiveFile: () => null,
+    getActiveViewOfType: () => null,
     activeEditor: null,
     getLeaf: () => ({ openFile: async () => {} }),
     detachLeavesOfType: () => {},
