@@ -115,11 +115,31 @@ const chunkContext = await esbuild.context({
   plugins: [neutralizePlugin("exceljs.js")],
 });
 
+// Lazy docx→Markdown chunk (v0.8 D): mammoth + turndown, require()d on the
+// first conversion (src/docx-md-lazy.ts). Same startup-cost rationale as the
+// exceljs chunk; mobile (no require) reports conversion as unsupported.
+const mdChunkContext = await esbuild.context({
+  banner: { js: banner },
+  entryPoints: ["scripts/docx-md-chunk.cjs"],
+  bundle: true,
+  platform: "browser",
+  format: "cjs",
+  target: "es2022",
+  logLevel: "info",
+  sourcemap: prod ? false : "inline",
+  treeShaking: true,
+  outfile: "docx-md.js",
+  minify: prod,
+  plugins: [neutralizePlugin("docx-md.js")],
+});
+
 if (prod) {
   await context.rebuild();
   await chunkContext.rebuild();
+  await mdChunkContext.rebuild();
   process.exit(0);
 } else {
   await context.watch();
   await chunkContext.watch();
+  await mdChunkContext.watch();
 }

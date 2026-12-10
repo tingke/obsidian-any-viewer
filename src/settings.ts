@@ -21,6 +21,8 @@ export interface AnyViewerSettings {
   enableSheet: boolean;
   enablePptx: boolean;
   enableHtml: boolean;
+  /** v0.8 G1: render .txt inline (off → Obsidian's bare editor / card). */
+  enableText: boolean;
   /** Show a file card for any other extension. */
   enableFallbackCard: boolean;
 
@@ -43,6 +45,7 @@ export const DEFAULT_SETTINGS: AnyViewerSettings = {
   enableSheet: true,
   enablePptx: true,
   enableHtml: true,
+  enableText: true,
   enableFallbackCard: true,
   embedMaxHeight: 420,
   showEmbedHeader: true,
@@ -130,6 +133,7 @@ export class AnyViewerSettingTab extends PluginSettingTab {
           toggle("enableSheet", T.settingsEnableSheet, T.settingsFormatDesc),
           toggle("enablePptx", T.settingsEnablePptx, T.settingsFormatDesc),
           toggle("enableHtml", T.settingsEnableHtml, `${T.settingsHtmlDesc} ${T.settingsFormatDesc}`),
+          toggle("enableText", T.settingsEnableText, `${T.settingsTextDesc} ${T.settingsFormatDesc}`),
           toggle("enableFallbackCard", T.settingsFallbackCard, T.settingsFallbackCardDesc),
         ],
       },

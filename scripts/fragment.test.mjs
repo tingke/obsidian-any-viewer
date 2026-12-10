@@ -27,7 +27,7 @@ esbuild.buildSync({
 
 let failures = 0;
 try {
-  const { parseFragment, formatCellRange, OPEN_END } = require(outFile);
+  const { parseFragment, formatCellRange, OPEN_END, splitLinkFragment } = require(outFile);
   const pages = (raw, kind = "pptx") => {
     const f = parseFragment(raw, kind);
     return f && f.type === "pages" ? [f.start, f.end] : null;
@@ -100,7 +100,69 @@ try {
   const h = parseFragment("header", "html");
   assert.equal(h.type, "element");
   assert.equal(h.id, "header");
+  // v0.8 F1: new HTML variants share the element-id grammar (kind dispatch by
+  // caller — parseFragment sees "html" regardless of which ext mapped to it)
+  const hx = parseFragment("toc", "html");
+  assert.equal(hx.type, "element");
+  assert.equal(hx.id, "toc");
+  // unicode/whitespace ids pass through raw (renderer matches by getElementById)
+  const hu = parseFragment("我的 区块", "html");
+  assert.equal(hu.id, "我的 区块");
+  // txt element-like fragment is NOT valid (lines grammar only) — no leak
+  assert.equal(parseFragment("我的 区块", "text"), null);
   assert.equal(parseFragment("anything", "card"), null);
+
+  // --- text line ranges (v0.8 G2) ---
+  const t1 = parseFragment("5:20", "text");
+  assert.equal(t1.type, "lines");
+  assert.deepEqual([t1.start, t1.end], [5, 20]);
+  assert.equal(t1.raw, "5:20");
+  const t2 = parseFragment("20:5", "text"); // reversed → normalize
+  assert.deepEqual([t2.start, t2.end], [5, 20]);
+  const t3 = parseFragment("7:7", "text"); // single line via range form
+  assert.deepEqual([t3.start, t3.end], [7, 7]);
+  // invalid inputs → null → whole-file fallback
+  assert.equal(parseFragment("abc", "text"), null);
+  assert.equal(parseFragment("12", "text"), null); // bare number reserved for pages
+  assert.equal(parseFragment("5:", "text"), null);
+  assert.equal(parseFragment(":20", "text"), null);
+  assert.equal(parseFragment("0:20", "text"), null); // zero rejected
+  assert.equal(parseFragment("5:0", "text"), null);
+  assert.equal(parseFragment("5:20:30", "text"), null);
+  assert.equal(parseFragment("-5:20", "text"), null);
+  assert.equal(parseFragment("", "text"), null);
+  // sheet row form untouched by the text grammar (kind-isolated dispatch)
+  const sIso = parseFragment("5:20", "sheet");
+  assert.equal(sIso.type, "sheetRange");
+  assert.equal(sIso.isRowForm, true);
+  // iWork deferred (v0.8 C 撤下): unknown kinds return null — no fragments
+  assert.equal(parseFragment("5:20", "iwork"), null);
+
+  // --- link-channel fragment splitting (v0.8 B) ---
+  // `[[file.ext#frag]]` → path + fragment; first "#" wins
+  const l1 = splitLinkFragment("报告.docx#结论");
+  assert.equal(l1.path, "报告.docx");
+  assert.equal(l1.fragmentRaw, "结论");
+  const l2 = splitLinkFragment("deck.pptx#page=3");
+  assert.equal(l2.path, "deck.pptx");
+  assert.equal(l2.fragmentRaw, "page=3");
+  const l3 = splitLinkFragment("表.xlsx#Sheet2!A1:C8");
+  assert.equal(l3.path, "表.xlsx");
+  assert.equal(l3.fragmentRaw, "Sheet2!A1:C8");
+  const l4 = splitLinkFragment("纪要.txt#5:20");
+  assert.equal(l4.fragmentRaw, "5:20");
+  // percent escapes decode on both sides; a "%" must never open a fragment
+  const l5 = splitLinkFragment("my%20file%23x.txt#5:20");
+  assert.equal(l5.path, "my file#x.txt");
+  assert.equal(l5.fragmentRaw, "5:20");
+  // no fragment / same-note heading → null (native handling)
+  assert.equal(splitLinkFragment("plain.docx"), null);
+  assert.equal(splitLinkFragment("#heading"), null);
+  assert.equal(splitLinkFragment("#heading#sub"), null);
+  // bad percent escapes keep the raw text
+  const l6 = splitLinkFragment("a%zz.txt#5:20");
+  assert.equal(l6.path, "a%zz.txt");
+
 
   // --- formatCellRange ---
   assert.equal(formatCellRange({ sc: 1, sr: 1, ec: 4, er: 10 }), "A1:D10");

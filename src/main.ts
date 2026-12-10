@@ -1,11 +1,14 @@
-import { Editor, Notice, Plugin } from "obsidian";
+import { Editor, Notice, Plugin, TFile } from "obsidian";
 import { EmbedRenderer } from "./embed";
 import { InsertManager } from "./insert";
 import { notePosition, ReadingPositionMap, sanitizePositions } from "./positions";
 import { AnyViewerSettingTab } from "./settings";
 import { DEFAULT_SETTINGS, AnyViewerSettings } from "./settings";
 import { clearBasenameMissCache } from "./util";
-import { DOCX_EXTS, HTML_EXTS, PPTX_EXTS, SHEET_EXTS } from "./util";
+import { registerDeepLinkSurface } from "./links";
+import { syncHtmlColorSchemes } from "./html";
+import { copyDocxAsMarkdown, exportDocxAsMarkdown } from "./docx-md-actions";
+import { DOCX_EXTS, HTML_EXTS, PPTX_EXTS, SHEET_EXTS, TEXT_EXTS } from "./util";
 import { ANY_VIEW_TYPE, AnyViewerFileView } from "./view";
 import { t } from "./i18n";
 
@@ -46,6 +49,27 @@ export default class AnyViewerPlugin extends Plugin {
       },
     });
 
+    // v0.8 D/E: docx → Markdown (副线功能补齐). Commands are active only when
+    // the active file IS a docx (checkCallback); conversions run through the
+    // lazy chunk and degrade to a notice on mobile.
+    const docxCommand = (id: string, name: string, run: (file: TFile) => Promise<void>) =>
+      this.addCommand({
+        id,
+        name,
+        checkCallback: (checking: boolean) => {
+          const file = this.app.workspace.getActiveFile();
+          if (!file || file.extension.toLowerCase() !== "docx") return false;
+          if (!checking) void run(file);
+          return true;
+        },
+      });
+    // Command names lead with Chinese (zh users see them first in the palette;
+    // en users still get the trailing English) — same convention as
+    // insert.ts's "Insert local file (any type) 插入本地文件". Names are
+    // static at registration time, so no i18n switch is possible in-place.
+    docxCommand("docx-copy-markdown", "复制 docx 为 Markdown (copy as Markdown)", (file) => copyDocxAsMarkdown(this, file));
+    docxCommand("docx-export-markdown", "导出 docx 为 Markdown (export as Markdown)", (file) => exportDocxAsMarkdown(this, file));
+
     // Dedicated tab view for supported office/html files.
     // Register one extension at a time: another plugin may already own some
     // of them (e.g. styled-ms-office-viewer claims docx), and Obsidian throws
@@ -59,6 +83,7 @@ export default class AnyViewerPlugin extends Plugin {
       ...(s.enableSheet ? SHEET_EXTS : []),
       ...(s.enablePptx ? PPTX_EXTS : []),
       ...(s.enableHtml ? HTML_EXTS : []),
+      ...(s.enableText ? TEXT_EXTS : []),
     ];
     const conflicts: string[] = [];
     for (const ext of exts) {
@@ -72,6 +97,14 @@ export default class AnyViewerPlugin extends Plugin {
     if (conflicts.length) {
       new Notice(t(this.settings).noticeConflicts(conflicts.join(", ")), 8000);
     }
+
+    // F2: keep the color-scheme environment hint in sync with Obsidian's base
+    // appearance (Appearance settings switch / theme change → css-change).
+    this.registerEvent(this.app.workspace.on("css-change", () => syncHtmlColorSchemes(this.app)));
+
+    // v0.8 B: deep links — `[[file.ext#fragment]]` opens a locate-mode tab.
+    // Document-level capture listener covers live preview, source and reading.
+    registerDeepLinkSurface(this, document);
 
     // The basename-fallback miss cache must not outlive vault changes: a file
     // created after a failed lookup has to resolve on the next query. Modify

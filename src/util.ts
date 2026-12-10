@@ -8,10 +8,13 @@ import { t } from "./i18n";
 export const DOCX_EXTS = ["docx"];
 export const SHEET_EXTS = ["xlsx", "xls", "csv", "tsv"];
 export const PPTX_EXTS = ["pptx"];
-export const HTML_EXTS = ["html", "htm"];
+/** v0.8 F1: real-world HTML variants (.shtml SSI pages, .xht/.xhtml XML serialization). */
+export const HTML_EXTS = ["html", "htm", "shtml", "xht", "xhtml"];
+/** v0.8 G1: plain text (one renderer, two channels). */
+export const TEXT_EXTS = ["txt"];
 
 /** All extensions that get a dedicated Any Viewer tab view. */
-export const VIEWABLE_EXTS = [...DOCX_EXTS, ...SHEET_EXTS, ...PPTX_EXTS, ...HTML_EXTS];
+export const VIEWABLE_EXTS = [...DOCX_EXTS, ...SHEET_EXTS, ...PPTX_EXTS, ...HTML_EXTS, ...TEXT_EXTS];
 
 /**
  * View type id for Any Viewer tab views. Defined here so view.ts can
@@ -90,7 +93,8 @@ const EXT_ICONS: Record<string, string> = {
   docx: "file-text", doc: "file-text", rtf: "file-text", odt: "file-text", txt: "file-text", log: "file-text",
   xlsx: "file-spreadsheet", xls: "file-spreadsheet", csv: "file-spreadsheet", tsv: "file-spreadsheet",
   pptx: "presentation", ppt: "presentation",
-  html: "file-code", htm: "file-code", xml: "file-code", js: "file-code", ts: "file-code", py: "file-code", css: "file-code",
+  html: "file-code", htm: "file-code", shtml: "file-code", xht: "file-code", xhtml: "file-code",
+  xml: "file-code", js: "file-code", ts: "file-code", py: "file-code", css: "file-code",
   zip: "file-archive", rar: "file-archive", "7z": "file-archive", tar: "file-archive", gz: "file-archive", bz2: "file-archive",
   exe: "package", msi: "package", dmg: "package", pkg: "package", apk: "package", app: "package", iso: "disc",
   json: "braces", md: "file-text",
@@ -156,9 +160,11 @@ export function pluginAbsolutePath(app: App, manifestDir: string): string | null
   return null;
 }
 
-/** Open a vault file with the OS default application. */
-export function openFileExternally(plugin: AnyViewerPlugin, file: TFile): void {
-  const app = plugin.app;
+/** Open a vault file with the OS default application.
+ *  Mobile (v0.8 A): no Electron shell — fall back to Obsidian's own
+ *  "open with default app" so the button works instead of dead-ending in a
+ *  "platform unsupported" notice (task A2: a dignified mobile path). */
+export function openFileExternally(plugin: AnyViewerPlugin, file: TFile): void {  const app = plugin.app;
   const shell = getElectronShell();
   const path = vaultAbsolutePath(app, file);
   if (shell && typeof shell.openPath === "function") {
@@ -174,6 +180,18 @@ export function openFileExternally(plugin: AnyViewerPlugin, file: TFile): void {
       return;
     } catch (err) {
       console.error("[Any Viewer] openPath failed", err);
+    }
+  }
+  // Mobile path: Obsidian ships a system open on all platforms since 1.4
+  // (app.openWithDefaultApp). Guarded feature-detect — older mobile builds
+  // still get the notice.
+  const withDefault = (app as { openWithDefaultApp?: (path: string) => void }).openWithDefaultApp;
+  if (typeof withDefault === "function") {
+    try {
+      withDefault.call(app, file.path);
+      return;
+    } catch (err) {
+      console.error("[Any Viewer] openWithDefaultApp failed", err);
     }
   }
   new Notice(t(plugin.settings).noticeShellUnsupported);

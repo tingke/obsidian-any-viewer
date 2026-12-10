@@ -12,7 +12,10 @@ import type { RenderKind } from "./renderers";
  *   sheet       : `SheetName`, `A1:D10`, `5:20` (rows), `SheetName!A1:D10`,
  *                 `SheetName!5:20` — split at the LAST `!` so names may
  *                 contain spaces/unicode,
- *   html        : any text = element id to scroll into view.
+ *   html        : any text = element id to scroll into view,
+ *   text        : `5:20` — inclusive 1-based line range (v0.8 G2; swapped
+ *                 ends normalize; bare numbers NOT accepted — reserved for
+ *                 the page mental model).
  *
  * Anything unparsed → null → callers render the whole file (silent fallback).
  */
@@ -36,7 +39,8 @@ export type ParsedFragment =
   | { type: "heading"; text: string; raw: string }
   | { type: "sheet"; name: string; raw: string }
   | { type: "sheetRange"; sheet?: string; range: CellRange; isRowForm: boolean; raw: string }
-  | { type: "element"; id: string; raw: string };
+  | { type: "element"; id: string; raw: string }
+  | { type: "lines"; start: number; end: number; raw: string };
 
 export const OPEN_END = Number.POSITIVE_INFINITY;
 
@@ -113,6 +117,34 @@ function parseRowRangeForm(text: string): CellRange | null {
   return { sc: 1, sr, ec: 0, er };
 }
 
+/**
+ * v0.8 B (deep links): split a link's `path#fragment` across BOTH channels
+ * the link layer sees. Editor links carry `data-href` / `href` (percent-
+ * encoded, hash kept); reading-view chips resolve via `data-path` + text.
+ * Splits at the FIRST "#" — link fragments are raw text (a literal `%23` in
+ * the filename decodes before splitting never happens here; the hash always
+ * wins). Returns null for fragmentless links (native Obsidian behavior).
+ */
+export function splitLinkFragment(linktext: string): { path: string; fragmentRaw: string } | null {
+  const hash = linktext.indexOf("#");
+  if (hash < 0) return null;
+  const rawPath = linktext.slice(0, hash).trim();
+  if (!rawPath) return null; // `[[#heading]]` — same-note heading, never ours
+  let path = rawPath;
+  let fragmentRaw = linktext.slice(hash + 1).trim();
+  try {
+    path = decodeURIComponent(rawPath);
+  } catch {
+    /* keep raw */
+  }
+  try {
+    fragmentRaw = decodeURIComponent(fragmentRaw);
+  } catch {
+    /* keep raw */
+  }
+  return { path, fragmentRaw };
+}
+
 /** Parse `fragmentRaw` for `kind`; returns null when it matches no form. */
 export function parseFragment(raw: string, kind: RenderKind): ParsedFragment | null {
   const text = raw.trim();
@@ -160,5 +192,21 @@ export function parseFragment(raw: string, kind: RenderKind): ParsedFragment | n
     return { type: "element", id: text, raw: text };
   }
 
-  return null; // "card" and unparsed fragments
+  if (kind === "text") {
+    // v0.8 G2: `#5:20` — INCLUSIVE 1-based line range. Shape-identical to the
+    // sheet row form but dispatched per kind (isolated grammars by design).
+    // Bare numbers (`#12`) are deliberately NOT accepted — they stay reserved
+    // for the page mental model (docx/pptx); no single-line excerpt form.
+    const m = ROW_RANGE.exec(text);
+    if (!m) return null;
+    let start = parseInt(m[1], 10);
+    let end = parseInt(m[2], 10);
+    if (!start || !end) return null; // zero rows rejected (rows are 1-based)
+    // "20:5" is a typo for "5:20" — normalize instead of failing (same rule
+    // as page ranges and cell ranges).
+    if (start > end) [start, end] = [end, start];
+    return { type: "lines", start, end, raw: text };
+  }
+
+  return null; // "card", "iwork", and unparsed fragments
 }

@@ -6,13 +6,15 @@
   createElement: () => ({
     style: {},
     setAttribute() {}, appendChild() {}, removeChild() {}, addEventListener() {},
-    remove() {}, classList: { add() {}, remove() {} },
+    remove() {}, classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
   }),
   createElementNS: () => ({ style: {}, setAttribute() {}, appendChild() {} }),
   createTextNode: () => ({}),
+  querySelector: () => null,
+  querySelectorAll: () => [],
+  addEventListener() {},
   body: { appendChild() {}, removeChild() {} },
   documentElement: { style: {} },
-  addEventListener() {},
 };
 (globalThis as any).navigator ??= { userAgent: "smoke" };
 (globalThis as any).DOMParser = class {

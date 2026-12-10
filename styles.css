@@ -955,7 +955,10 @@ settings:
   width: fit-content;
 }
 
-/* html iframe — source-faithful white paper, never theme-inverted */
+/* html iframe — source-faithful white paper, never theme-inverted.
+   F2: color-scheme is an ENVIRONMENT hint (which palette the document lives
+   in) fed by the --av-html-color-scheme custom property set from JS; the
+   page's own prefers-color-scheme rules decide. Hardcoded pages unaffected. */
 .any-viewer-html-frame {
   display: block;
   width: 100%;
@@ -963,6 +966,7 @@ settings:
   border: 0;
   background: var(--av-iframe-background);
   border-radius: var(--av-radius-sm);
+  color-scheme: var(--av-html-color-scheme, light);
 }
 
 /* fallback file card */
@@ -1276,6 +1280,153 @@ mark.any-viewer-search-hit.is-current {
   .any-viewer-tab,
   .any-viewer-sheet-table td { transition: none; }
   .any-viewer-loading::before { animation: none; }
+}
+
+/* ---------- plain text (v0.8 G1) — txt has no intrinsic style, so theme
+   following is legitimate here (unlike docx/pptx file content) ---------- */
+.any-viewer-text {
+  overflow: auto;
+  min-height: 0;
+  background: var(--av-bg-surface);
+}
+
+.any-viewer-view .any-viewer-stage .any-viewer-text {
+  height: 100%;
+}
+
+.any-viewer-text-body {
+  padding: var(--av-space-3);
+  font-family: var(--av-font-mono);
+  font-size: var(--av-font-size-sm);
+  line-height: var(--av-line-height-body);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text-normal);
+  text-align: left;
+  direction: ltr;
+}
+
+/* empty lines keep their height inside the per-line divs */
+.any-viewer-text-line {
+  min-height: 1.6em;
+}
+
+.any-viewer-text-note {
+  padding: var(--av-space-2) var(--av-space-3);
+  font-size: var(--av-font-size-xs);
+  color: var(--av-text-tertiary);
+  border-top: 1px solid var(--av-border-subtle);
+}
+
+/* v0.8 flicker fix: re-takeover renders show a quiet skeleton instead of the
+   "正在加载…" spinner — rebuilding a note's embeds (tab switch back, windowed
+   reading re-entry) then reads as layout settling, not as a reload flash. */
+.any-viewer-loading.any-viewer-loading-quiet {
+  background: var(--av-bg-surface);
+  font-size: 0; /* hide the text node, keep the animated bar */
+  min-height: 120px;
+}
+/* the spin bar alone still reads as "loading" — hide it too on the quiet path */
+.any-viewer-loading.any-viewer-loading-quiet::before {
+  display: none;
+}
+
+/* ---------- plain text (v0.8 G1) — txt has no intrinsic style, so theme
+   following is legitimate here (unlike docx/pptx file content) ---------- */
+.any-viewer-text {
+  overflow: auto;
+  min-height: 0;
+  background: var(--av-bg-surface);
+}
+
+.any-viewer-view .any-viewer-stage .any-viewer-text {
+  height: 100%;
+}
+
+.any-viewer-text-body {
+  padding: var(--av-space-3);
+  font-family: var(--av-font-mono);
+  font-size: var(--av-font-size-sm);
+  line-height: var(--av-line-height-body);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text-normal);
+  text-align: left;
+  direction: ltr;
+}
+
+/* empty lines keep their height inside the per-line divs */
+.any-viewer-text-line {
+  min-height: 1.6em;
+}
+
+.any-viewer-text-note {
+  padding: var(--av-space-2) var(--av-space-3);
+  font-size: var(--av-font-size-xs);
+  color: var(--av-text-tertiary);
+  border-top: 1px solid var(--av-border-subtle);
+}
+
+/* v0.8 flicker fix: re-takeover renders show a quiet skeleton instead of the
+   "正在加载…" spinner — rebuilding a note's embeds (tab switch back, windowed
+   reading re-entry) then reads as layout settling, not as a reload flash. */
+.any-viewer-loading.any-viewer-loading-quiet {
+  background: var(--av-bg-surface);
+  font-size: 0; /* hide the text node, keep the animated bar */
+  min-height: 120px;
+}
+/* the spin bar alone still reads as "loading" — hide it too on the quiet path */
+.any-viewer-loading.any-viewer-loading-quiet::before {
+  display: none;
+}
+
+/* ---------- iWork cover preview (v0.8 C) ---------- */
+.any-viewer-iwork {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--av-space-3);
+  padding: var(--av-space-4);
+}
+
+.any-viewer-iwork-cover {
+  display: flex;
+  justify-content: center;
+  max-width: 100%;
+}
+
+/* fit by aspect ratio inside whatever box the embed/tab gives us */
+.any-viewer-iwork-image {
+  max-width: 100%;
+  max-height: min(70vh, 900px);
+  height: auto;
+  object-fit: contain;
+  border-radius: var(--av-radius-sm);
+  box-shadow: 0 1px 6px rgb(0 0 0 / 12%);
+}
+
+.any-viewer-iwork-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--av-space-2);
+  font-size: var(--av-font-size-xs);
+  color: var(--av-text-tertiary);
+}
+
+.any-viewer-iwork-kind {
+  font-weight: var(--av-font-weight-semibold);
+  color: var(--av-text-secondary);
+}
+
+.any-viewer-iwork-chip {
+  padding: 1px var(--av-space-2);
+  border-radius: var(--av-radius-pill, 999px);
+  background: var(--av-bg-subtle);
+}
+
+.any-viewer-iwork-pdf {
+  /* native button styling; just cap the footprint */
+  max-width: 100%;
 }
 
 /* ============================================================

@@ -1,13 +1,13 @@
 {
   "name": "obsidian-any-viewer",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Insert and preview any file type (Word/Excel/PowerPoint/HTML/CSV and more) inside your notes",
   "main": "main.js",
   "scripts": {
     "dev": "node esbuild.config.mjs",
     "build": "tsc -noEmit -skipLibCheck && node esbuild.config.mjs production",
     "deploy": "npm run build && node scripts/deploy.cjs",
-    "test": "node scripts/fragment.test.mjs && node scripts/style-settings.test.mjs",
+    "test": "node scripts/fragment.test.mjs && node scripts/links.test.mjs && node scripts/decode.test.mjs && node scripts/style-settings.test.mjs",
     "typecheck": "tsc -noEmit -skipLibCheck",
     "lint": "eslint .",
     "lint:obsidian": "node scripts/lint-obsidian.mjs",
@@ -29,6 +29,7 @@
   "devDependencies": {
     "@eslint/js": "^9.39.5",
     "@types/node": "^20.14.0",
+    "@types/turndown": "^5.0.6",
     "esbuild": "^0.24.0",
     "eslint": "^9.39.5",
     "eslint-plugin-obsidianmd": "^0.4.2",
@@ -43,7 +44,9 @@
     "docx-preview": "^0.4.1",
     "exceljs": "^4.4.0",
     "jszip": "^3.10.2",
+    "mammoth": "^1.13.1",
     "pptx-preview": "^1.0.7",
+    "turndown": "^7.2.5",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   },
   "overrides": {

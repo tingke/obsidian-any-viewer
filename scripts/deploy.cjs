@@ -18,7 +18,7 @@ const dest = path.join(vault, ".obsidian", "plugins", "any-viewer");
 const root = path.resolve(__dirname, "..");
 // exceljs.js = lazy chunk (v0.7 R3); optional at deploy time only if the
 // build hasn't produced it yet — a missing chunk degrades to SheetJS at runtime
-const FILES = ["main.js", "manifest.json", "styles.css", "exceljs.js"];
+const FILES = ["main.js", "manifest.json", "styles.css", "exceljs.js", "docx-md.js"];
 
 async function main() {
   await mkdir(dest, { recursive: true });
@@ -29,6 +29,10 @@ async function main() {
     } catch (err) {
       if (file === "exceljs.js") {
         console.warn(`deploy: exceljs.js missing (build first) — vault will fall back to SheetJS`);
+        continue;
+      }
+      if (file === "docx-md.js") {
+        console.warn(`deploy: docx-md.js missing (build first) — docx→Markdown conversion disabled`);
         continue;
       }
       throw err;

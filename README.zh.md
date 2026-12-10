@@ -14,6 +14,9 @@
 
 ## ✨ v0.6 新特性
 
+<details>
+<summary>点击展开 v0.6 特性回顾</summary>
+
 - **docx 大纲面板**：docx 标签页左侧显示 H1–H9 大纲树（含页码），点击跳转对应章节
 - **预览内搜索**：标签页内 `Ctrl/Cmd+F` 呼出搜索条（原生风格），高亮命中、计数、逐处跳转（超大文档自动截断为前 2000 处并提示）；快捷键可在「设置 → 快捷键」改绑
 - **阅读位置记忆**：标签页会记住每个文件上次读到的位置与工作表，再次打开自动回到原处（片段定位优先，嵌入不参与）
@@ -22,7 +25,17 @@
 - **标签页填充**：标签页内容顶格填满窗格，去卡片外框
 - **外观自定义**：安装 [Style Settings](https://github.com/mgmeyers/obsidian-style-settings) 后可微调密度尺寸、文件图标颜色与形态（未安装时视觉零变化）
 
+</details>
+
 ![大纲面板](https://raw.githubusercontent.com/tingke/obsidian-any-viewer/main/promo/assets/demo-outline.gif)
+
+## ✨ v0.8 新特性
+
+- **纯文本（.txt）**：嵌入 + 标签页双通道，GBK 编码自动兜底，等宽字体主题化渲染，新增 `#5:20` 行区间片段语法
+- **深链开链语法**：`[[文档.docx#结论]]`、`[[演示.pptx#page=3]]`、`[[纪要.txt#5:20]]`……点击后开标签页并跳转到对应位置
+- **docx → Markdown**：一键复制到剪贴板，或导出为 `.md`（图片落盘为独立文件；mammoth + turndown 惰性加载）
+- **HTML 通道补齐**：新增 `.shtml` / `.xht` / `.xhtml` 支持；iframe 下发 `color-scheme` 环境告知，使用 `prefers-color-scheme` 的页面自动跟随 Obsidian 深浅色（硬编码配色的页面不受影响）
+- **移动端**：系统性适配——docx/pptx/html/txt 本机渲染、可用的"系统应用打开"路径、各格式移动端行为如实写明
 
 ## 支持的文件类型
 
@@ -34,7 +47,8 @@
 | `.xlsx` `.xlsm` | **真实单元格样式渲染**：填充色（含主题色/tint）、字体、边框、对齐、合并单元格、列宽行高、数字格式，基于 [exceljs](https://github.com/exceljs/exceljs)（桌面按需加载；移动端回退为无样式的纯表格渲染） |
 | `.xls` `.csv` `.tsv` | 表格渲染 + 多工作表标签切换，基于 [SheetJS](https://sheetjs.com/) |
 | `.pptx` | 幻灯片渲染（图片型幻灯片还原度高），基于 [pptx-preview](https://www.npmjs.com/package/pptx-preview) |
-| `.html` `.htm` | 沙箱 iframe 渲染（srcdoc + 兄弟样式表内联，可配置是否允许脚本） |
+| `.html` `.htm` `.shtml` `.xht` `.xhtml` | 沙箱 iframe 渲染（srcdoc + 兄弟样式表内联，可配置是否允许脚本）。iframe 会收到跟随 Obsidian 深浅色的 `color-scheme` 环境告知——页面自己写了 `prefers-color-scheme` 规则的会自动适配，硬编码配色不受影响 |
+| `.txt` | 等宽文本渲染 + 自动换行；GBK 编码文件不乱码（先 UTF-8 严格解码，失败回退 GBK） |
 
 ![多格式混排](https://raw.githubusercontent.com/tingke/obsidian-any-viewer/main/promo/assets/static-mixed-embeds.png)
 
@@ -84,6 +98,7 @@
 | `![[表格.xlsx#Sheet2!A1:D10]]` | 指定工作表 + 区域 |
 | `![[表格.xlsx#5:20]]` | 只显示第 5–20 行 |
 | `![[网页.html#header]]` | 嵌入**只渲染该元素区块**（v0.6：元素单提取） |
+| `![[纪要.txt#5:20]]` | 只显示第 5–20 行（v0.8 新增） |
 
 ![元素单提取](https://raw.githubusercontent.com/tingke/obsidian-any-viewer/main/promo/assets/static-element-extract.png)
 
@@ -91,15 +106,20 @@
 
 嵌入自带标题栏：**单击文件名**或**双击内容**在标签页中打开；右上角按钮可在标签页打开 / 用系统应用打开（html 嵌入另有「阅读 / 源码」切换按钮）。
 
+### 深链开链语法
+
+片段语法同样作用于普通 `[[ wikilink ]]`（v0.8）：点击 `[[文档.docx#结论]]`、`[[表格.xlsx#Sheet2!A1:C8]]`、`[[演示.pptx#page=3]]`、`[[网页.html#hero]]`、`[[纪要.txt#5:20]]` 会打开标签页并**跳转到对应位置**——与嵌入"在标签页中打开"同一条 locate 语义。不是本插件处理的格式、解析失败的片段，保持 Obsidian 原生行为（对其他插件零干扰）；「检测所有文件扩展名」关闭时同样可用（basename 兜底与嵌入卡片一致）。
+
 ### 标签页视图
 
-点击库中的 `.docx/.xlsx/.xls/.csv/.tsv/.pptx/.html/.htm` 文件，用全高视图打开预览——**内容顶格填满窗格，无外框**：
+点击库中的 `.docx/.xlsx/.xls/.csv/.tsv/.pptx/.html/.htm/.txt` 等文件，用全高视图打开预览——**内容顶格填满窗格，无外框**：
 
 ![标签页填充](https://raw.githubusercontent.com/tingke/obsidian-any-viewer/main/promo/assets/static-tab-fill.png)
 
 - **docx 大纲面板**：左侧 H1–H9 大纲树，点击跳章，可折叠
-- **预览内搜索**：`Ctrl/Cmd+F`（可在设置 → 快捷键中改绑）呼出搜索条，`Enter` / `Shift+Enter` 逐处跳转，`Esc` 关闭；docx / xlsx / pptx 支持
+- **预览内搜索**：`Ctrl/Cmd+F`（可在设置 → 快捷键中改绑）呼出搜索条，`Enter` / `Shift+Enter` 逐处跳转，`Esc` 关闭；docx / xlsx / pptx / txt 支持
 - **阅读位置记忆**：关闭再打开，自动回到上次滚动位置（xlsx 还会恢复上次的工作表）
+- **docx → Markdown**（v0.8）：标签页右上角「复制为 Markdown」（剪贴板，图片内联 base64）；命令面板「导出为 Markdown」写出 `.md` 文件到 docx 同目录（图片落盘为独立文件）
 
 ![预览内搜索](https://raw.githubusercontent.com/tingke/obsidian-any-viewer/main/promo/assets/demo-search.gif)
 
@@ -125,6 +145,18 @@ html 嵌入的标题栏与 html 标签页的右上角都有「阅读 / 源码」
 
 - 其他插件已注册的扩展名会自动让位（启动时提示），嵌入预览不受影响
 - 设置里关闭某类格式 → 本插件完全不接管该类型（注册与嵌入都让出，**重启后生效**），可交给 styled-ms-office-viewer、CodeSpace 等专门插件
+
+## 移动端
+
+Any Viewer 支持 Obsidian 移动端（手机 / 平板）：
+
+- **docx / pptx / html / txt** 的嵌入与标签页全部在本机渲染；**xlsx** 回退为无样式的纯表格（带样式的渲染器依赖桌面文件系统）
+- **插入**可用：粘贴、拖放（视系统支持）与回形针命令
+- **「用系统应用打开」**在移动端同样生效（交给系统打开处理器；老版本 App 回退提示）；「在文件管理器中显示」仅桌面端
+- 深链语法与桌面端一致
+- docx → Markdown 转换暂限桌面端（转换库为惰性模块，移动端无 require）
+
+触摸滚动、软键盘、窄窗格均已处理；遇到移动端问题欢迎提 issue（附设备与 App 版本）。
 
 ## 安装
 
@@ -158,16 +190,19 @@ README 中的演示动图由 `promo/make_demo_gifs.py` 生成（`python3 promo/m
 
 - `.doc` / `.ppt` 等老式二进制格式无法在笔记内预览（显示文件卡片），可通过卡片用系统应用打开
 - HTML 嵌入中，外部 `<script src>` 可能被 Obsidian CSP 拦截；内联脚本正常执行
-- "用系统应用打开 / 在文件管理器中显示"仅桌面端可用
+- "在文件管理器中显示"仅桌面端可用（"用系统应用打开"移动端同样可用）
 - `.pptx` 为静态预览，不播放动画与音视频
-- 预览内搜索仅覆盖 docx / xlsx / pptx 的标签页（html 正文在 iframe 内、嵌入不提供搜索条）
+- 预览内搜索仅覆盖 docx / xlsx / pptx / txt 的标签页（html 正文在 iframe 内、嵌入不提供搜索条）
 - 阅读位置记忆仅作用于标签页通道；片段定位始终优先于记忆恢复
 - docx 大纲依赖标准内置标题样式（Word 写入的 canonical styleId）；非 Word 生成器若使用非标准样式 id，大纲会静默留空
+- `.log` 不接管、txt 单行片段 `#12` 不支持（均为有意划界）
+- docx → Markdown 转换需桌面端（惰性模块）；pptx/xlsx 转换不提供
 - 与基于 WASM 引擎的标签页查看器（如 styled-ms-office-viewer）相比，docx/pptx 渲染保真度有限；两者可共存——标签页交给对方，笔记内嵌入由 Any Viewer 负责
 
 ## 致谢
 
 - [docx-preview](https://github.com/VolodymyrBaydalka/docxjs)、[exceljs](https://github.com/exceljs/exceljs)、[SheetJS](https://sheetjs.com/)、[pptx-preview](https://www.npmjs.com/package/pptx-preview) 提供渲染能力
+- docx → Markdown：[mammoth](https://github.com/mwilliamson/mammoth.js) + [turndown](https://github.com/domchristie/turndown)
 - HTML 沙箱渲染方案参考了 [mnaoumov/obsidian-embed-html](https://github.com/mnaoumov/obsidian-embed-html)
 - 调研期间参考了 [obsidian-file-link](https://github.com/marcjulianschwarz/obsidian-file-link)、[Styled MS Office Viewer](https://github.com/zoroaster1x/Styled-MS-Office-Viewer-for-Obsidian) 等社区插件
 

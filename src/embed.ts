@@ -6,7 +6,7 @@ import { OPEN_END, formatCellRange, parseFragment } from "./fragment";
 import type { ParsedFragment } from "./fragment";
 import { EMPTY_DATA, getRenderer, kindForExt, type RenderContext, type RenderIntoOptions, type RenderKind } from "./renderers";
 import { hasNativeExtension, isNativeExt, openFileExternally, openFileWithFragment, resolveByBasename } from "./util";
-import { toggleHtmlView } from "./html";
+import { toggleHtmlView, currentColorScheme } from "./html";
 import { t } from "./i18n";
 import type { Dict } from "./i18n";
 
@@ -148,6 +148,7 @@ export async function renderFileInto(plugin: AnyViewerPlugin, host: HTMLElement,
             maxHeight: opts.maxHeight,
             // preserve the embed's `#元素id` extraction across the toggle
             extractElement: opts.frag?.type === "element" ? opts.frag.id : undefined,
+            colorScheme: currentColorScheme(app),
           }).finally(() => {
             delete toggle.dataset.busy;
           });
@@ -174,13 +175,23 @@ export async function renderFileInto(plugin: AnyViewerPlugin, host: HTMLElement,
 
   const loading = stage.createDiv({ cls: "any-viewer-loading", text: T.loading });
   stage.setAttribute("aria-busy", "true");
+  // Flicker fix (v0.8 user feedback): re-takeover after Obsidian rebuilds a
+  // note's sections (tab switch back, scrolling in windowed reading mode)
+  // re-runs every embed — the `empty()` + spinner phase flashes white on an
+  // otherwise finished note. A quiet skeleton (no text) reads as layout, not
+  // as a reload; the spinner stays for the FIRST render only.
+  const reTakeover = host.dataset.avRendered === "1";
+  if (reTakeover) loading.addClass("any-viewer-loading-quiet");
   // Double-click anywhere on the embed content opens the file in a tab (locate
   // mode) — except while an HTML embed is in source mode: there double-click is
   // word selection for copying, and used to spawn a stray tab (v0.6.1).
-  stage.addEventListener("dblclick", () => {
-    if (stage.dataset.htmlSource === "1") return;
-    void openFileWithFragment(app, file, frag);
-  });
+  // Text kinds (txt) declare the same exemption up front (v0.8 G1).
+  if (renderer.dblclickOpensTab) {
+    stage.addEventListener("dblclick", () => {
+      if (stage.dataset.htmlSource === "1") return;
+      void openFileWithFragment(app, file, frag);
+    });
+  }
 
   try {
     const data = await app.vault.readBinary(file);
@@ -215,6 +226,9 @@ export async function renderFileInto(plugin: AnyViewerPlugin, host: HTMLElement,
   // Keep the spinner through the queued wait and the parse itself.
   loading.remove();
   stage.setAttribute("aria-busy", "false");
+  // Mark the host as rendered: a later rebuild of this note (tab switch back,
+  // windowed reading re-entry) renders quietly instead of flashing a spinner.
+  host.dataset.avRendered = "1";
 }
 
 /** Short badge text for the embed header title ("第 3–10 页" / "Sheet2 · A1:D10"). */
@@ -237,6 +251,8 @@ function fragmentBadgeText(frag: ParsedFragment | undefined, T: Dict): string | 
       return T.fragmentElementBadge(frag.id);
     case "heading":
       return T.fragmentHeadingBadge(frag.text);
+    case "lines":
+      return T.fragmentLinesBadge(frag.start, frag.end);
   }
 }
 
@@ -421,6 +437,7 @@ export class EmbedRenderer {
       sheet: s.enableSheet,
       pptx: s.enablePptx,
       html: s.enableHtml,
+      text: s.enableText,
       card: s.enableFallbackCard,
     });
     if (!kind) {
