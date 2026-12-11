@@ -650,9 +650,35 @@ function applyFillVisual(el: HTMLElement, fill: string | undefined, hasExplicitC
 
 /** Shape outline: iWork shapes carry a stroke (color + width) that reads as a
  *  CSS border. Without it, Keynote's pill outlines and card frames vanish. */
-function applyStrokeVisual(el: HTMLElement, stroke: string | undefined): void {
+function applyStrokeVisual(el: HTMLElement, stroke: string | undefined, basisPt: number): void {
   if (!stroke) return;
-  el.style.setProperty("border", stroke);
+  const m = /^([\d.]+)pt\s+solid\s+(.*)$/.exec(stroke);
+  if (!m) {
+    el.setCssProps({ border: stroke });
+    return;
+  }
+  const widthPt = Number(m[1]);
+  // Author-space pt → container percentage (cqw) so the outline scales with
+  // the slide, then a px floor keeps hairlines visible at small sizes.
+  const pct = basisPt > 0 ? (widthPt / basisPt) * 100 : 0;
+  el.setCssProps({ border: `${widthPt > 0 ? Math.max(0.5, pct) : 0}cqw solid ${m[2]}` });
+}
+
+/**
+ * Corner radius for a decorative shape. Keynote keeps the radius in the shape
+ * path data, which the current record walk does not expose, so this infers the
+ * authored intent from the frame: a wide shallow outlined box is a pill
+ * (rounded ends), a card-sized box gets a soft corner radius.
+ */
+function applyShapeRadius(el: HTMLElement, d: { geometry?: { w: number; h: number }; stroke?: string; fill?: string }): void {
+  const g = d.geometry;
+  if (!g || !d.stroke) return;
+  const isPill = g.h > 0 && g.w >= g.h * 2.2 && g.h <= 90;
+  if (isPill) {
+    el.addClass("av-shape-pill");
+    return;
+  }
+  if (g.w >= 150 && g.h >= 90) el.addClass("av-shape-rounded");
 }
 
 // ---------------------------------------------------------------------------
@@ -771,7 +797,8 @@ async function emitDrawableContent(box: HTMLElement, d: Drawable, pkg: IworkPack
     case "shape": {
       applyCss(box, scaleBasis ? scaleCss(d.css ?? [], scaleBasis) : d.css ?? []);
       applyFillVisual(box, d.fill, (d.css ?? []).some((x) => x.p === "color"));
-      applyStrokeVisual(box, d.stroke);
+      applyStrokeVisual(box, d.stroke, scaleBasis);
+      applyShapeRadius(box, d);
       if (d.paras.length) {
         const inner = box.createDiv({ cls: "av-shape-content" });
         await emitParas(inner, d.paras, pkg, strings, undefined, dark, scaleBasis);

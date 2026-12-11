@@ -1596,6 +1596,17 @@ body.av-custom-file-colors :is(.any-viewer-embed, .any-viewer-view) {
   margin-top: var(--av-space-2);
 }
 
+/* Keynote decorative shapes — the authored corner radius lives in shape path
+   data the record walk does not expose, so intent is inferred from the frame
+   (see applyShapeRadius in iwork.ts). */
+.av-shape-pill {
+  border-radius: 999px;
+}
+
+.av-shape-rounded {
+  border-radius: 12pt;
+}
+
 /* tables (Pages inline tables & Numbers sheets) */
 .av-table-wrap {
   margin: var(--av-space-2) 0;
