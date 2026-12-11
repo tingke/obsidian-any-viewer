@@ -495,10 +495,14 @@ export function storageToParas(pkg: IworkPackage, storage: IworkMsg | null): Par
       ? [{ k: "text", text: runes.slice(range.start, range.end).join("") } as Run]
       : runsForRange(pkg, runes, range.start, range.end, charEntries, rangeAttachments, memo);
     // The paragraph separator rune sits at the END of each range — strip it
-    // from the last text run; drop paragraphs that become empty.
+    // from the last text run. An empty paragraph is NOT dropped: Pages uses
+    // blank paragraphs as visual spacing, and they can carry formatting of
+    // their own (the cover's rule line under the subtitle is an empty
+    // paragraph with a bottom border).
     trimRunsTail(runs);
-    if (!runs.some((r) => (r.k === "text" ? r.text.length > 0 : true))) continue;
     const style = range.ref !== undefined ? resolveParaStyle(pkg, range.ref, memo) : { css: [] as CssDecl[], outline: undefined };
+    const hasContent = runs.some((r) => (r.k === "text" ? r.text.length > 0 : true));
+    if (!hasContent && !style.css.length) continue;
     const level = style.outline ?? 0;
     const tag: ParaTag = level >= 1 && level <= 6 ? (`h${level}` as ParaTag) : "p";
     paras.push({ tag, css: style.css, runs });
