@@ -728,7 +728,12 @@ export function buildTableModel(pkg: IworkPackage, modelRef: number): Drawable {
     last = 0;
   }
   const trimmed = rows.map((r) => r.slice(first, last + 1));
-  while (trimmed.length && trimmed[trimmed.length - 1].every((c) => c.empty)) trimmed.pop();
+  // Keep ONE trailing blank row when the document has any: the table's own
+  // grid includes that spacer row (visible in Pages/Numbers as an empty band
+  // under the last data row). Extra trailing blanks beyond one are noise.
+  let trailingBlanks = 0;
+  for (let i = trimmed.length - 1; i >= 0 && trimmed[i].every((c) => c.empty); i--) trailingBlanks++;
+  if (trailingBlanks > 1) trimmed.splice(trimmed.length - (trailingBlanks - 1));
 
   const colWidths = widths
     ? (() => {
