@@ -14,6 +14,9 @@ An Obsidian plugin to **insert and preview any file type** inside your notes —
 
 ## ✨ What's new in v0.6
 
+<details>
+<summary>v0.6 highlights (click to expand)</summary>
+
 - **docx outline panel**: an H1–H9 outline tree (with page numbers) beside docx tabs — click to jump to a section
 - **In-document search**: `Ctrl/Cmd+F` inside tabs opens a native-style search bar with highlighting, match count and jump navigation (huge documents cap at the first 2000 matches with a notice); rebindable under Settings → Hotkeys
 - **Reading position memory**: tabs remember where you left off (and which worksheet you were on) and restore it on reopen. Fragment locate always wins; embeds never participate
@@ -22,7 +25,10 @@ An Obsidian plugin to **insert and preview any file type** inside your notes —
 - **Edge-to-edge tabs**: tab content fills the pane — no card border
 - **Appearance tweaks**: with [Style Settings](https://github.com/mgmeyers/obsidian-style-settings) installed, fine-tune density, file icon colors and shapes (zero visual change without it)
 
+</details>
+
 ![Outline panel](https://raw.githubusercontent.com/tingke/obsidian-any-viewer/main/promo/assets/demo-outline.gif)
+
 
 ## Supported file types
 
@@ -34,6 +40,7 @@ An Obsidian plugin to **insert and preview any file type** inside your notes —
 | `.xlsx` `.xlsm` | **Real cell styling**: fills (incl. theme colors & tint), fonts, borders, alignment, merged cells, column widths, row heights, number formats via [exceljs](https://github.com/exceljs/exceljs) (loaded on demand on desktop; mobile falls back to unstyled tables) |
 | `.xls` `.csv` `.tsv` | Table rendering with sheet tabs via [SheetJS](https://sheetjs.com/) |
 | `.pptx` | Slide rendering (great for image-based decks) via [pptx-preview](https://www.npmjs.com/package/pptx-preview) |
+| `.pages` `.key` `.keynote` `.numbers` | Apple iWork: Pages body text (headings, bold/italic, indent/spacing, inline images & tables), Keynote slides, Numbers workbooks with sheet tabs (like .xlsx) and tables keeping the document's own fills, fonts, column widths and merged band rows — pure-JS parsing of the IWA/protobuf format (no WASM), iWork '13+ files; legacy '08/'09 and password-protected files are detected and skipped. **Off by default** — enable in settings to avoid claiming extensions other iWork plugins may own |
 | `.html` `.htm` | Sandboxed iframe (srcdoc with sibling stylesheets inlined; script execution configurable) |
 
 ![Mixed embeds](https://raw.githubusercontent.com/tingke/obsidian-any-viewer/main/promo/assets/static-mixed-embeds.png)
@@ -77,6 +84,9 @@ Pick which part of the file to show — combines freely with the sizing syntax
 |---|---|
 | `![[deck.pptx#page=3]]` | Only slide 3 (single page ≡ `3~3`) |
 | `![[deck.pptx#page=3~10]]` | Slides 3–10, stacked (`3~` = to the last slide) |
+| `![[talk.key#page=2~5]]` | Keynote slides 2–5 (same page grammar as pptx) |
+| `![[账目.numbers#Sheet 2]]` | Start on the named sheet (sheet tab bar hidden in the embed) |
+| `![[账目.numbers#Sheet 2!B2:C6]]` | Named sheet + cell range (same range forms as xlsx) |
 | `![[doc.docx#page=2]]` | Only page 2 (same range forms as pptx) |
 | `![[doc.docx#Conclusion]]` | From the page containing that heading to the end of the document (falls back to the whole file if no heading matches) |
 | `![[book.xlsx#Sheet2]]` | Start on the named worksheet (tab bar stays) |
@@ -102,12 +112,12 @@ embeds additionally get a reading/source toggle).
 
 ### Tab view
 
-Clicking `.docx/.xlsx/.xls/.csv/.tsv/.pptx/.html/.htm` files in the explorer opens them in a full-height preview pane — **edge-to-edge, no card border**:
+Clicking supported files (`.docx/.xlsx/.xls/.csv/.tsv/.pptx/.html/.htm/.../.pages/.key/.numbers`) in the explorer opens them in a full-height preview pane — **edge-to-edge, no card border**:
 
 ![Tab fill](https://raw.githubusercontent.com/tingke/obsidian-any-viewer/main/promo/assets/static-tab-fill.png)
 
 - **docx outline panel**: H1–H9 tree on the left, click to jump, collapsible
-- **In-document search**: `Ctrl/Cmd+F` (rebindable in Settings → Hotkeys) opens the search bar; `Enter` / `Shift+Enter` to jump between matches, `Esc` to close; supported for docx / xlsx / pptx
+- **In-document search**: `Ctrl/Cmd+F` (rebindable in Settings → Hotkeys) opens the search bar; `Enter` / `Shift+Enter` to jump between matches, `Esc` to close; supported for docx / xlsx / pptx / pages / keynote / numbers
 - **Reading position memory**: close and reopen — the view scrolls back to where you left off (xlsx also restores the last active worksheet)
 
 ![In-document search](https://raw.githubusercontent.com/tingke/obsidian-any-viewer/main/promo/assets/demo-search.gif)
@@ -134,6 +144,7 @@ Every option defaults to the plugin's built-in value — **without Style Setting
 
 - Extensions claimed by other plugins are skipped automatically (with a notice); inline embeds keep working
 - Turning a format **off** in settings makes this plugin completely hands-off that type (view registration *and* embeds — restart required), leaving it to plugins like styled-ms-office-viewer or CodeSpace
+
 
 ## Installation
 
@@ -167,17 +178,20 @@ The demo GIFs in this README are generated by `promo/make_demo_gifs.py` (`python
 
 - Legacy binary formats (`.doc`, `.ppt`) can't be previewed inline (file card instead); they still open with the system app
 - In HTML embeds, external `<script src>` may be blocked by Obsidian's CSP; inline scripts run fine
-- "Open with system app / reveal in file manager" is desktop-only
+- "Reveal in file manager" is desktop-only (open-with-system-app works on mobile too)
 - `.pptx` preview is static — animations and media don't play
-- In-document search covers docx / xlsx / pptx tabs only (HTML body lives inside an iframe; embeds have no search bar)
+- In-document search covers docx / xlsx / pptx / txt / pages / keynote / numbers tabs (HTML body lives inside an iframe; embeds have no search bar)
+- iWork preview is semantic HTML (fidelity tradeoff by design): no pagination, floating objects list in order, headers/footers/footnotes/comments are not rendered; legacy iWork '08/'09 and password-protected files are detected with a friendly error
 - Reading position memory applies to the tab channel only; fragment locating always wins over memory restore
 - The docx outline relies on standard built-in heading styles (canonical style ids written by Word); generators using non-standard style ids silently show no outline
+- `.log` files and single-line txt fragments (`#12`) are intentionally out of scope
 - Compared to WASM-based viewers (e.g. styled-ms-office-viewer), docx/pptx fidelity is lower; both can coexist — tabs for them, inline embeds for Any Viewer
 
 ## Acknowledgements
 
 - Rendering: [docx-preview](https://github.com/VolodymyrBaydalka/docxjs), [exceljs](https://github.com/exceljs/exceljs), [SheetJS](https://sheetjs.com/), [pptx-preview](https://www.npmjs.com/package/pptx-preview)
 - HTML sandbox approach adapted from [mnaoumov/obsidian-embed-html](https://github.com/mnaoumov/obsidian-embed-html)
+- iWork format research builds on [obriensp/iWorkFileFormat](https://github.com/obriensp/iWorkFileFormat) (format docs, protobuf dumps, type tables) and [dunhamsteve/iwork](https://github.com/dunhamsteve/iwork) (index/render approach); table cell storage cross-checked against [masaccio/numbers-parser](https://github.com/masaccio/numbers-parser)
 - Research phase referenced [obsidian-file-link](https://github.com/marcjulianschwarz/obsidian-file-link), [Styled MS Office Viewer](https://github.com/zoroaster1x/Styled-MS-Office-Viewer-for-Obsidian) and other community plugins
 
 ## License

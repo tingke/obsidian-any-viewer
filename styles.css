@@ -838,6 +838,10 @@ settings:
   min-width: 0;
 }
 
+.any-viewer-card > .any-viewer-unavailable {
+  flex: 1;
+}
+
 .any-viewer-unavailable-name {
   font-weight: 600;
   color: var(--text-normal);
@@ -931,7 +935,8 @@ settings:
   transition: background var(--av-duration-instant) var(--av-ease-standard);
 }
 
-.any-viewer-sheet-content .any-viewer-sheet-table tr:nth-child(even) td {
+/* zebra is opt-in (tableStripe → .av-zebra on the render container) */
+.av-zebra .any-viewer-sheet-content .any-viewer-sheet-table tr:nth-child(even) td {
   background: var(--av-table-stripe);
 }
 
@@ -955,7 +960,6 @@ settings:
   width: fit-content;
 }
 
-/* html iframe — source-faithful white paper, never theme-inverted */
 .any-viewer-html-frame {
   display: block;
   width: 100%;
@@ -1003,6 +1007,51 @@ settings:
   flex-direction: column;
   height: 100%;
   overflow: hidden;
+  position: relative;
+}
+
+/* ---------- 视频网站式续读提示条（v0.8 实测反馈）----------
+   有阅读进度的文档普通打开时不再静默跳转：浮出底居中提示条，
+   用户决定是否跳回上次位置；滚动文档即视为接管，提示条消失。 */
+.any-viewer-resume-bar {
+  position: absolute;
+  top: var(--av-space-3);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 12;
+  display: flex;
+  align-items: center;
+  gap: var(--av-space-2);
+  padding: var(--av-space-2) var(--av-space-2) var(--av-space-2) var(--av-space-3);
+  background: var(--av-bg-surface);
+  border: 1px solid var(--av-border-subtle);
+  border-radius: var(--av-radius-pill, 999px);
+  box-shadow: 0 2px 10px rgb(0 0 0 / 18%);
+  font-size: var(--av-font-size-xs);
+  color: var(--av-text-secondary);
+  white-space: nowrap;
+}
+
+.any-viewer-resume-jump {
+  color: var(--interactive-accent);
+  font-weight: var(--av-font-weight-medium);
+  cursor: pointer;
+  user-select: none;
+}
+
+.any-viewer-resume-jump:hover {
+  text-decoration: underline;
+}
+
+.any-viewer-resume-close {
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  color: var(--av-text-tertiary);
+}
+
+.any-viewer-resume-close:hover {
+  color: var(--av-text-secondary);
 }
 
 /* Tab views fill the pane edge-to-edge: no card border, radius or margin
@@ -1022,6 +1071,14 @@ settings:
    accepted tradeoff (fine-tunable later via the Style Settings package). */
 .any-viewer-view .any-viewer-stage {
   padding: 0;
+}
+
+/* Card-in-tab (v0.8 实测反馈 #4): center the fallback card in the pane */
+.any-viewer-stage.any-viewer-stage-card {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 260px;
 }
 
 /* ---------- tab view: in-document search bar (v0.6 M2) ----------
@@ -1278,6 +1335,70 @@ mark.any-viewer-search-hit.is-current {
   .any-viewer-loading::before { animation: none; }
 }
 
+
+
+/* v0.8 flicker fix: re-takeover renders show a quiet skeleton instead of the
+   "正在加载…" spinner — rebuilding a note's embeds (tab switch back, windowed
+   reading re-entry) then reads as layout settling, not as a reload flash. */
+.any-viewer-loading.any-viewer-loading-quiet {
+  background: var(--av-bg-surface);
+  font-size: 0; /* hide the text node, keep the animated bar */
+  min-height: 120px;
+}
+/* the spin bar alone still reads as "loading" — hide it too on the quiet path */
+.any-viewer-loading.any-viewer-loading-quiet::before {
+  display: none;
+}
+
+/* ---------- iWork cover preview (v0.8 C) ---------- */
+.any-viewer-iwork {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--av-space-3);
+  padding: var(--av-space-4);
+}
+
+.any-viewer-iwork-cover {
+  display: flex;
+  justify-content: center;
+  max-width: 100%;
+}
+
+/* fit by aspect ratio inside whatever box the embed/tab gives us */
+.any-viewer-iwork-image {
+  max-width: 100%;
+  max-height: min(70vh, 900px);
+  height: auto;
+  object-fit: contain;
+  border-radius: var(--av-radius-sm);
+  box-shadow: 0 1px 6px rgb(0 0 0 / 12%);
+}
+
+.any-viewer-iwork-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--av-space-2);
+  font-size: var(--av-font-size-xs);
+  color: var(--av-text-tertiary);
+}
+
+.any-viewer-iwork-kind {
+  font-weight: var(--av-font-weight-semibold);
+  color: var(--av-text-secondary);
+}
+
+.any-viewer-iwork-chip {
+  padding: 1px var(--av-space-2);
+  border-radius: var(--av-radius-pill, 999px);
+  background: var(--av-bg-subtle);
+}
+
+.any-viewer-iwork-pdf {
+  /* native button styling; just cap the footprint */
+  max-width: 100%;
+}
+
 /* ============================================================
  * Part 3 — Style Settings form classes (v0.6 style-settings package)
  * Everything here is opt-in via body.av-* classes; a bare install renders
@@ -1335,4 +1456,296 @@ body.av-custom-file-colors :is(.any-viewer-embed, .any-viewer-view) {
   --av-file-excel: var(--av-opt-file-excel, var(--color-green, #16865c));
   --av-file-powerpoint: var(--av-opt-file-powerpoint, var(--color-orange, #c9632b));
   --av-file-html: var(--av-opt-file-html, var(--color-cyan, #16869b));
+}
+
+/* ===== Apple iWork (.pages / .key / .numbers) ============================
+   Semantic HTML render: paragraphs carry resolved inline styles from the
+   document's own style archives; the classes below only provide chrome. */
+
+.any-viewer-pages {
+  padding: var(--av-space-4) var(--av-stage-padding, var(--av-space-4));
+  line-height: 1.6;
+  overflow-wrap: break-word;
+  /* document page width (set from the file's page size when present) */
+  max-width: var(--av-page-width, 100%);
+}
+
+/* per-cell fill + contrast color handed over as CSS vars by the renderer */
+.any-viewer-table td,
+.av-table td {
+  background-color: var(--av-cell-fill, transparent);
+  color: var(--av-cell-color, inherit);
+}
+
+.any-viewer-html-source {
+  max-height: var(--av-max-height, none);
+}
+
+/* .pages documents: the document's own paragraph spacing drives layout —
+   theme defaults would inflate measured heights and skew pagination. */
+.any-viewer-pages :is(p, h1, h2, h3, h4, h5, h6, ul, ol, table) {
+  margin-block: 0;
+}
+
+/* compact tables inside pages (Pages-like row heights, keeps pagination) */
+.any-viewer-pages .av-table td {
+  padding: 3px 8px;
+}
+
+.any-viewer-pages .av-table-wrap {
+  margin-block: 0;
+}
+
+.any-viewer-pages :is(p, h1, h2, h3, h4, h5, h6) {
+  line-height: 1.4;
+}
+
+/* .pages documents: the document's own paragraph spacing drives layout —
+   theme defaults would inflate measured heights and skew pagination. */
+.any-viewer-pages :is(p, h1, h2, h3, h4, h5, h6, ul, ol, table) {
+  margin-block: 0;
+}
+
+/* compact tables inside pages (Pages-like row heights, keeps pagination) */
+.any-viewer-pages .av-table td {
+  padding: 3px 8px;
+}
+
+.any-viewer-pages .av-table-wrap {
+  margin-block: 0;
+}
+
+.any-viewer-pages :is(p, h1, h2, h3, h4, h5, h6) {
+  line-height: 1.4;
+}
+
+/* Pages zoom control (sticky chip, top-right of the document) */
+
+
+
+/* Word-like paginated pages — same card look as the docx renderer; the page
+   scales with the display width (content in cqw) up to the doc width, centered */
+.any-viewer-pages {
+  margin-inline: auto;
+}
+
+.av-page {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 595 / 842;
+  container-type: inline-size;
+  background: var(--background-primary);
+  border: var(--av-border-width) solid var(--av-border-subtle);
+  border-radius: var(--av-radius-sm);
+  margin-bottom: 0.75em;
+  overflow: hidden;
+}
+
+.av-page-footer {
+  position: absolute;
+  left: 0;
+  right: 0;
+  text-align: center;
+  color: var(--av-text-tertiary);
+  font-size: var(--av-font-size-xs);
+}
+
+.av-measure {
+  visibility: hidden;
+}
+
+.any-viewer-pages :is(h1, h2, h3, h4, h5, h6) {
+  margin-top: 0.8em;
+  margin-bottom: 0.4em;
+}
+
+.any-viewer-pages p {
+  margin: 0 0 0.5em;
+}
+
+/* inline images inside paragraphs / drawables */
+.av-image {
+  max-width: 100%;
+  height: auto;
+}
+
+.av-image-missing {
+  display: inline-block;
+  padding: 2px 8px;
+  border: 1px dashed var(--av-border-subtle);
+  border-radius: var(--av-radius-sm);
+  color: var(--av-text-tertiary);
+  font-size: var(--av-font-size-xs);
+}
+
+/* text boxes (inline or floating) — dashed frame reads as "a box in the doc" */
+.av-textbox {
+  border: 1px solid var(--av-border-subtle);
+  border-radius: var(--av-radius-sm);
+  padding: var(--av-space-2);
+  margin: var(--av-space-2) 0;
+  overflow-wrap: break-word;
+}
+
+.av-textbox:empty,
+.av-group:empty {
+  display: none;
+}
+
+.av-group > * + * {
+  margin-top: var(--av-space-2);
+}
+
+/* tables (Pages inline tables & Numbers sheets) */
+.av-table-wrap {
+  margin: var(--av-space-2) 0;
+  overflow-x: auto;
+}
+
+/* designed column widths act as MINIMUMS — grid text overflows/wraps like
+   the Numbers window instead of being squeezed into the authored width */
+.av-table col {
+  min-width: var(--av-col-min-width, 0);
+}
+
+.av-table {
+  border-collapse: collapse;
+  font-size: var(--av-font-size-sm);
+}
+
+.av-table {
+  /* fit the designed column widths instead of stretching to the pane */
+  width: max-content;
+  max-width: 100%;
+}
+
+.av-table td {
+  border: 1px solid var(--av-border-subtle);
+  padding: var(--av-space-1, 4px) 8px;
+  vertical-align: top;
+  min-width: 1.5em;
+  overflow-wrap: break-word;
+}
+
+/* merged band rows (table titles / section bands / footnotes) — bold only;
+   Numbers renders these as plain rows, fills come from the doc when authored */
+.av-table td.av-cell-span {
+  font-weight: var(--av-font-weight-semibold, 600);
+}
+
+.av-table-name {
+  font-weight: var(--av-font-weight-semibold, 600);
+  margin-bottom: var(--av-space-1, 4px);
+}
+
+/* zebra banding is OPT-IN (plugin setting tableStripe → .av-zebra on the
+   render container) — off = theme background shows through */
+.av-zebra .av-table tbody tr:nth-child(even) td:not([style*="--av-cell-fill"]) {
+  background: var(--av-table-stripe);
+}
+
+.av-cell-unknown {
+  color: var(--av-text-tertiary);
+  font-size: var(--av-font-size-xs);
+}
+
+/* keynote slides */
+.any-viewer-keynote {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av-space-4);
+  padding: var(--av-space-4);
+}
+
+.av-slide {
+  aspect-ratio: 16 / 9;
+  position: relative;
+  border: 1px solid var(--av-border-subtle);
+  border-radius: var(--av-radius-sm);
+  background: var(--background-primary);
+  overflow: hidden;
+  overflow-wrap: break-word;
+}
+
+/* Canvas text scales with the slide width (cqw units emitted by the model). */
+.av-slide-canvas {
+  container-type: inline-size;
+}
+
+.av-slide-num {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  color: var(--av-text-tertiary);
+  font-size: var(--av-font-size-xs);
+}
+
+.av-slide-canvas {
+  position: absolute;
+  inset: 0;
+}
+
+.av-drawable {
+  position: absolute;
+  overflow-wrap: break-word;
+}
+
+.av-drawable .av-textbox-content,
+.av-drawable .av-shape-content {
+  white-space: pre-line;
+}
+
+/* Canvas images fill their frame (Keynote scale-to-fill). */
+.av-drawable.av-drawable-image > .av-image {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.av-slide-title {
+  font-size: 1.3em;
+  font-weight: 600;
+  margin-bottom: var(--av-space-2);
+}
+
+.av-slide-title p {
+  margin: 0;
+}
+
+.av-slide-body p {
+  margin: 0 0 0.5em;
+}
+
+/* floating-drawables annex (Pages) */
+.av-floating {
+  margin-top: var(--av-space-4);
+  padding-top: var(--av-space-2);
+  border-top: 1px dashed var(--av-border-subtle);
+}
+
+.av-floating-caption {
+  color: var(--av-text-tertiary);
+  font-size: var(--av-font-size-xs);
+  margin-bottom: var(--av-space-2);
+}
+
+/* numbers sheets */
+.any-viewer-numbers {
+  padding: var(--av-space-4);
+}
+
+.av-sheet {
+  margin-bottom: var(--av-space-4);
+}
+
+.av-sheet-name {
+  font-weight: 600;
+  font-size: 1.1em;
+  margin: var(--av-space-2) 0;
+  color: var(--av-text-tertiary);
+}
+
+.av-sheet + .av-sheet {
+  border-top: 1px dashed var(--av-border-subtle);
+  padding-top: var(--av-space-4);
 }

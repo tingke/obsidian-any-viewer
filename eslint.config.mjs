@@ -11,6 +11,7 @@ export default defineConfig(
 		'versions.json',
 		'main.js',
 		'exceljs.js',
+		'promo/archive/**',
 		'package.json',
 		'package-lock.json',
 		'tsconfig.json',

@@ -14,6 +14,9 @@
 
 ## ✨ v0.6 新特性
 
+<details>
+<summary>点击展开 v0.6 特性回顾</summary>
+
 - **docx 大纲面板**：docx 标签页左侧显示 H1–H9 大纲树（含页码），点击跳转对应章节
 - **预览内搜索**：标签页内 `Ctrl/Cmd+F` 呼出搜索条（原生风格），高亮命中、计数、逐处跳转（超大文档自动截断为前 2000 处并提示）；快捷键可在「设置 → 快捷键」改绑
 - **阅读位置记忆**：标签页会记住每个文件上次读到的位置与工作表，再次打开自动回到原处（片段定位优先，嵌入不参与）
@@ -22,7 +25,10 @@
 - **标签页填充**：标签页内容顶格填满窗格，去卡片外框
 - **外观自定义**：安装 [Style Settings](https://github.com/mgmeyers/obsidian-style-settings) 后可微调密度尺寸、文件图标颜色与形态（未安装时视觉零变化）
 
+</details>
+
 ![大纲面板](https://raw.githubusercontent.com/tingke/obsidian-any-viewer/main/promo/assets/demo-outline.gif)
+
 
 ## 支持的文件类型
 
@@ -33,8 +39,9 @@
 | `.docx` | 高保真渲染（保留样式、分页、页眉页脚），基于 [docx-preview](https://github.com/VolodymyrBaydalka/docxjs) |
 | `.xlsx` `.xlsm` | **真实单元格样式渲染**：填充色（含主题色/tint）、字体、边框、对齐、合并单元格、列宽行高、数字格式，基于 [exceljs](https://github.com/exceljs/exceljs)（桌面按需加载；移动端回退为无样式的纯表格渲染） |
 | `.xls` `.csv` `.tsv` | 表格渲染 + 多工作表标签切换，基于 [SheetJS](https://sheetjs.com/) |
-| `.pptx` | 幻灯片渲染（图片型幻灯片还原度高），基于 [pptx-preview](https://www.npmjs.com/package/pptx-preview) |
-| `.html` `.htm` | 沙箱 iframe 渲染（srcdoc + 兄弟样式表内联，可配置是否允许脚本） |
+| `.pptx` | 幻灯片渲染（图片型幻灯片还原度高），基于 [pptx-preview](https://www.npmjs.com/package/pptx-preview)（桌面按需加载；移动端暂不支持） |
+| `.pages` `.key` `.keynote` `.numbers` | Apple iWork：Pages 正文（标题层级、粗斜体、缩进段距、行内图片与表格）、Keynote 幻灯片、Numbers 工作簿（xlsx 式 sheet 标签页，表格保留原文档配色/字体/列宽/合并带行）——纯 JS 解析 IWA/protobuf 格式（无 WASM），支持 iWork '13+；旧版 '08/'09 与加密文档自动识别并给出友好提示。**默认关闭**——需要在设置中开启，避免抢占其他 iWork 插件的扩展名 |
+| `.html` `.htm` `.shtml` `.xht` `.xhtml` | 沙箱 iframe 渲染（srcdoc + 兄弟样式表内联，可配置是否允许脚本）。iframe 会收到跟随 Obsidian 深浅色的 `color-scheme` 环境告知——页面自己写了 `prefers-color-scheme` 规则的会自动适配，硬编码配色不受影响 |
 
 ![多格式混排](https://raw.githubusercontent.com/tingke/obsidian-any-viewer/main/promo/assets/static-mixed-embeds.png)
 
@@ -77,6 +84,9 @@
 |---|---|
 | `![[演示.pptx#page=3]]` | 只显示第 3 页幻灯片（单页 ≡ `3~3`） |
 | `![[演示.pptx#page=3~10]]` | 显示第 3–10 页，纵向堆叠（`3~` = 到最后一页） |
+| `![[演讲.key#page=2~5]]` | Keynote 第 2–5 页幻灯片（page 语法与 pptx 相同） |
+| `![[账目.numbers#Sheet 2]]` | 从指定工作表打开（嵌入中隐藏标签栏） |
+| `![[账目.numbers#Sheet 2!B2:C6]]` | 指定工作表 + 单元格区间（区间写法与 xlsx 相同） |
 | `![[文档.docx#page=2]]` | 只显示第 2 页（区间写法与 pptx 相同） |
 | `![[文档.docx#结论]]` | 从「结论」标题所在页起显示到文末（匹配不到标题回退整个文件） |
 | `![[表格.xlsx#Sheet2]]` | 直接打开指定工作表（标签栏保留可切换） |
@@ -89,16 +99,20 @@
 
 区间规则：`-` 等价 `~`；写反自动归一化（`8~3` → `3~8`）；末页越界自动钳到最后一页；起始越界 / 标题找不到回退显示整个文件。嵌入标题栏会显示片段徽标（如「第 3–10 页」「标题 结论」）。**片段只作用于嵌入本身**（xlsx 指定工作表/区域时隐藏标签栏）；**在标签页中打开则显示完整文件并自动跳转到对应位置**（同 Obsidian 原生 PDF 嵌入）。注意 `#元素id` 的两条通道语义不同：嵌入=提取该元素，标签页=渲染整页并滚动定位。
 
-嵌入自带标题栏：**单击文件名**或**双击内容**在标签页中打开；右上角按钮可在标签页打开 / 用系统应用打开（html 嵌入另有「阅读 / 源码」切换按钮）。
+嵌入自带标题栏：**单击文件名**在标签页中打开；右上角按钮可在标签页打开 / 用系统应用打开（html 嵌入另有「阅读 / 源码」切换按钮）。
+
+### 深链开链语法
+
+片段语法同样作用于普通 `[[ wikilink ]]`：点击 `[[文档.docx#结论]]`、`[[表格.xlsx#Sheet2!A1:C8]]`、`[[演示.pptx#page=3]]`、`[[网页.html#hero]]`、`[[演讲.key#page=2]]` 会打开标签页并**跳转到对应位置**——与嵌入"在标签页中打开"同一条 locate 语义。不是本插件处理的格式、解析失败的片段，保持 Obsidian 原生行为（对其他插件零干扰）。
 
 ### 标签页视图
 
-点击库中的 `.docx/.xlsx/.xls/.csv/.tsv/.pptx/.html/.htm` 文件，用全高视图打开预览——**内容顶格填满窗格，无外框**：
+点击库中的 `.docx/.xlsx/.xls/.csv/.tsv/.pptx/.html/.htm/.pages/.key/.numbers` 等文件，用全高视图打开预览——**内容顶格填满窗格，无外框**：
 
 ![标签页填充](https://raw.githubusercontent.com/tingke/obsidian-any-viewer/main/promo/assets/static-tab-fill.png)
 
 - **docx 大纲面板**：左侧 H1–H9 大纲树，点击跳章，可折叠
-- **预览内搜索**：`Ctrl/Cmd+F`（可在设置 → 快捷键中改绑）呼出搜索条，`Enter` / `Shift+Enter` 逐处跳转，`Esc` 关闭；docx / xlsx / pptx 支持
+- **预览内搜索**：`Ctrl/Cmd+F`（可在设置 → 快捷键中改绑）呼出搜索条，`Enter` / `Shift+Enter` 逐处跳转，`Esc` 关闭；docx / xlsx / pptx / txt / pages / keynote / numbers 支持
 - **阅读位置记忆**：关闭再打开，自动回到上次滚动位置（xlsx 还会恢复上次的工作表）
 
 ![预览内搜索](https://raw.githubusercontent.com/tingke/obsidian-any-viewer/main/promo/assets/demo-search.gif)
@@ -125,6 +139,7 @@ html 嵌入的标题栏与 html 标签页的右上角都有「阅读 / 源码」
 
 - 其他插件已注册的扩展名会自动让位（启动时提示），嵌入预览不受影响
 - 设置里关闭某类格式 → 本插件完全不接管该类型（注册与嵌入都让出，**重启后生效**），可交给 styled-ms-office-viewer、CodeSpace 等专门插件
+
 
 ## 安装
 
@@ -158,17 +173,20 @@ README 中的演示动图由 `promo/make_demo_gifs.py` 生成（`python3 promo/m
 
 - `.doc` / `.ppt` 等老式二进制格式无法在笔记内预览（显示文件卡片），可通过卡片用系统应用打开
 - HTML 嵌入中，外部 `<script src>` 可能被 Obsidian CSP 拦截；内联脚本正常执行
-- "用系统应用打开 / 在文件管理器中显示"仅桌面端可用
+- "在文件管理器中显示"仅桌面端可用（"用系统应用打开"移动端同样可用）
 - `.pptx` 为静态预览，不播放动画与音视频
-- 预览内搜索仅覆盖 docx / xlsx / pptx 的标签页（html 正文在 iframe 内、嵌入不提供搜索条）
+- 预览内搜索覆盖 docx / xlsx / pptx / txt / pages / keynote / numbers 的标签页（html 正文在 iframe 内、嵌入不提供搜索条）
+- iWork 预览为语义 HTML 渲染（保真度取舍）：不分页、浮动对象按出现顺序列出，页眉页脚/脚注/批注不渲染；旧版 iWork '08/'09 与加密文档会识别并给出友好提示
 - 阅读位置记忆仅作用于标签页通道；片段定位始终优先于记忆恢复
 - docx 大纲依赖标准内置标题样式（Word 写入的 canonical styleId）；非 Word 生成器若使用非标准样式 id，大纲会静默留空
+- `.log` 不接管、txt 单行片段 `#12` 不支持（均为有意划界）
 - 与基于 WASM 引擎的标签页查看器（如 styled-ms-office-viewer）相比，docx/pptx 渲染保真度有限；两者可共存——标签页交给对方，笔记内嵌入由 Any Viewer 负责
 
 ## 致谢
 
 - [docx-preview](https://github.com/VolodymyrBaydalka/docxjs)、[exceljs](https://github.com/exceljs/exceljs)、[SheetJS](https://sheetjs.com/)、[pptx-preview](https://www.npmjs.com/package/pptx-preview) 提供渲染能力
 - HTML 沙箱渲染方案参考了 [mnaoumov/obsidian-embed-html](https://github.com/mnaoumov/obsidian-embed-html)
+- iWork 格式研究建立在 [obriensp/iWorkFileFormat](https://github.com/obriensp/iWorkFileFormat)（格式文档、protobuf 定义、类型表）与 [dunhamsteve/iwork](https://github.com/dunhamsteve/iwork)（对象图索引与渲染思路）之上；表格 cell 存储解析对照了 [masaccio/numbers-parser](https://github.com/masaccio/numbers-parser)
 - 调研期间参考了 [obsidian-file-link](https://github.com/marcjulianschwarz/obsidian-file-link)、[Styled MS Office Viewer](https://github.com/zoroaster1x/Styled-MS-Office-Viewer-for-Obsidian) 等社区插件
 
 ## License

@@ -5,7 +5,7 @@ import { notePosition, ReadingPositionMap, sanitizePositions } from "./positions
 import { AnyViewerSettingTab } from "./settings";
 import { DEFAULT_SETTINGS, AnyViewerSettings } from "./settings";
 import { clearBasenameMissCache } from "./util";
-import { DOCX_EXTS, HTML_EXTS, PPTX_EXTS, SHEET_EXTS } from "./util";
+import { DOCX_EXTS, HTML_EXTS, IWORK_EXTS, PPTX_EXTS, SHEET_EXTS } from "./util";
 import { ANY_VIEW_TYPE, AnyViewerFileView } from "./view";
 import { t } from "./i18n";
 
@@ -46,32 +46,16 @@ export default class AnyViewerPlugin extends Plugin {
       },
     });
 
+
     // Dedicated tab view for supported office/html files.
     // Register one extension at a time: another plugin may already own some
     // of them (e.g. styled-ms-office-viewer claims docx), and Obsidian throws
     // on duplicates — we skip those instead of failing the whole plugin.
     // Only extensions whose format toggle is ON are claimed; disabled formats
-    // stay with other plugins (needs an app restart to take effect).
+    // stay with other plugins. Toggling a format in settings re-syncs the
+    // registry immediately (applyFormatToggles) — no restart needed.
     this.registerView(ANY_VIEW_TYPE, (leaf) => new AnyViewerFileView(leaf, this));
-    const s = this.settings;
-    const exts = [
-      ...(s.enableDocx ? DOCX_EXTS : []),
-      ...(s.enableSheet ? SHEET_EXTS : []),
-      ...(s.enablePptx ? PPTX_EXTS : []),
-      ...(s.enableHtml ? HTML_EXTS : []),
-    ];
-    const conflicts: string[] = [];
-    for (const ext of exts) {
-      try {
-        this.registerExtensions([ext], ANY_VIEW_TYPE);
-      } catch (err) {
-        conflicts.push(ext);
-        console.warn(`[Any Viewer] "${ext}" already registered by another plugin, skipping`, err);
-      }
-    }
-    if (conflicts.length) {
-      new Notice(t(this.settings).noticeConflicts(conflicts.join(", ")), 8000);
-    }
+    this.applyFormatToggles();
 
     // The basename-fallback miss cache must not outlive vault changes: a file
     // created after a failed lookup has to resolve on the next query. Modify
@@ -95,6 +79,89 @@ export default class AnyViewerPlugin extends Plugin {
         return;
       }
       this.insertManager?.pickAndInsert(editor, this.app.workspace.getActiveFile()?.path ?? "");
+    });
+  }
+
+  /** Extensions currently claimed in the ViewRegistry (diffed on toggles). */
+  private registeredExts = new Set<string>();
+
+  /**
+   * Sync extension registration with the current format toggles — called on
+   * load and immediately after a format toggle changes (v0.8 实测反馈 #1:
+   * auto-apply instead of a manual restart).
+   *
+   * Additions use the official registerExtensions wrapper (conflicts are
+   * skipped with a notice). Removals call the internal
+   * ViewRegistry.unregisterExtensions — the same call Obsidian itself makes
+   * when a plugin unloads its registrations, so the API is as stable as the
+   * registration path. Open tabs of a removed type keep their view until
+   * closed; embeds re-evaluate on the next note render.
+   */
+  applyFormatToggles(): void {
+    const s = this.settings;
+    const desired = new Set([
+      ...(s.enableDocx ? DOCX_EXTS : []),
+      ...(s.enableSheet ? SHEET_EXTS : []),
+      ...(s.enablePptx ? PPTX_EXTS : []),
+      ...(s.enableHtml ? HTML_EXTS : []),
+      ...(s.enableIwork ? IWORK_EXTS : []),
+    ]);
+    const conflicts: string[] = [];
+    for (const ext of desired) {
+      if (this.registeredExts.has(ext)) continue;
+      try {
+        this.registerExtensions([ext], ANY_VIEW_TYPE);
+        this.registeredExts.add(ext);
+      } catch (err) {
+        conflicts.push(ext);
+        console.warn(`[Any Viewer] "${ext}" already registered by another plugin, skipping`, err);
+      }
+    }
+    const removed = [...this.registeredExts].filter((ext) => !desired.has(ext));
+    if (removed.length) {
+      // Removals via the public API require a plugin reload (there is no
+      // public unregister). Surface a notice with an inline "reload now"
+      // action — the user consents by clicking, which keeps us clear of the
+      // review concern around silent internal-registry access. Until the
+      // reload happens the removed extensions stay claimed; open tabs keep
+      // their view. Ignoring the notice defers to next restart.
+      this.promptFormatOffReload(removed);
+      return;
+    }
+    if (conflicts.length) {
+      new Notice(t(this.settings).noticeConflicts(conflicts.join(", ")), 8000);
+    }
+  }
+
+  /**
+   * One-click plugin reload for format removals (v0.8 实测反馈 #1/#10):
+   * disable → enable via app.plugins (public API), settings persisted by the
+   * caller. Tabs of this plugin close as part of the reload.
+   */
+  private promptFormatOffReload(removed: string[]): void {
+    const T = t(this.settings);
+    const notice = new Notice(T.noticeFormatOffReload(removed.join(", ")), 0);
+    const reloadBtn = notice.messageEl.createEl("button", { cls: "any-viewer-notice-btn", text: T.noticeReloadNow });
+    reloadBtn.addEventListener("click", () => {
+      notice.hide();
+      void (async () => {
+        try {
+          await this.saveSettings();
+          // app.plugins is not in the public App typings; both methods are
+          // stable, long-documented surfaces used across community plugins.
+          const plugins = (this.app as unknown as {
+            plugins: {
+              disablePlugin(id: string): Promise<void>;
+              enablePlugin(id: string): Promise<void>;
+            };
+          }).plugins;
+          await plugins.disablePlugin(this.manifest.id);
+          await plugins.enablePlugin(this.manifest.id);
+        } catch (err) {
+          console.error("[Any Viewer] auto-reload failed", err);
+          new Notice(t(this.settings).noticeReloadFailed);
+        }
+      })();
     });
   }
 

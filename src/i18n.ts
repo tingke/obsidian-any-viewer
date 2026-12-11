@@ -28,10 +28,23 @@ type Dict = {
   emptySheet: string;
   truncated: (rows: number, cols: number) => string;
   truncatedTab: (rows: number, cols: number) => string;
+  /** v0.8 G1: txt size-cap notes (embed/tab wording). */
   cardTooltip: (path: string) => string;
   cardClickHint: string;
   cardOpenLabel: string;
   unavailableTitle: string;
+  // iWork preview (Pages/Keynote/Numbers): typed errors + fidelity captions
+  iworkLegacy: string;
+  iworkEncrypted: string;
+  iworkFormat: string;
+  iworkPdfImage: string;
+  iworkFloating: string;
+  /** PPTX 惰性 chunk 不可用（移动端 / 缺失 chunk）时的兜底文案。 */
+  noticeFormatOffReload: (exts: string) => string;
+  noticeReloadNow: string;
+  noticeReloadFailed: string;
+  /** 视频网站式续读提示条（v0.8 实测反馈）。 */
+  resumeJump: (percent: number | null) => string;
   // fragment (display syntax) badges in the embed header
   fragmentPageBadge: (n: number) => string;
   fragmentPageRangeBadge: (a: number, b: number) => string;
@@ -41,6 +54,7 @@ type Dict = {
   fragmentRowsBadge: (a: number, b: number) => string;
   fragmentElementBadge: (id: string) => string;
   fragmentHeadingBadge: (text: string) => string;
+  /** v0.8 G2: txt line-range badge ("行 5:20"). */
   // tab view outline (v0.6 M1) and in-document search (v0.6 M2)
   outlineTitle: string;
   searchPlaceholder: string;
@@ -77,6 +91,8 @@ type Dict = {
   settingsEnablePptx: string;
   settingsEnableHtml: string;
   settingsHtmlDesc: string;
+  settingsEnableIwork: string;
+  settingsIworkDesc: string;
   settingsFallbackCard: string;
   settingsFallbackCardDesc: string;
   settingsAppearance: string;
@@ -88,6 +104,8 @@ type Dict = {
   settingsStyleSettingsHintDesc: string;
   settingsAllowScripts: string;
   settingsAllowScriptsDesc: string;
+  settingsTableStripe: string;
+  settingsTableStripeDesc: string;
 };
 
 const zh: Dict = {
@@ -99,7 +117,7 @@ const zh: Dict = {
   noticePasteFailed: (msg) => `Any Viewer：粘贴插入失败 - ${msg}`,
   noticeDropFailed: (msg) => `Any Viewer：拖放插入失败 - ${msg}`,
   noticeRenderFailed: (name) => `Any Viewer：${name} 渲染失败`,
-  noticeConflicts: (exts) => `Any Viewer：${exts} 已被其他插件占用，点击这类文件将由对方插件打开；笔记内的嵌入预览与插入功能不受影响。`,
+  noticeConflicts: (exts) => `Any Viewer：${exts} 已由其他插件接管，这类文件将按对方插件的方式打开；笔记内的嵌入预览与插入功能不受影响。如需改回，请在设置中关闭对应格式或停用对方插件。`,
   noticeOpenFailed: (msg) => `Any Viewer：打开失败 - ${msg}`,
   noticeShellUnsupported: "Any Viewer：当前平台不支持调用系统应用打开文件",
   noticeRevealUnsupported: "Any Viewer：当前平台不支持在文件管理器中显示",
@@ -117,6 +135,15 @@ const zh: Dict = {
   cardClickHint: "用系统应用打开",
   cardOpenLabel: "用系统应用打开",
   unavailableTitle: "无法在 Obsidian 内打开",
+  iworkLegacy: "旧版 iWork 格式（Pages / Keynote / Numbers '08、'09 及更早）暂不支持预览",
+  iworkEncrypted: "已加密的 iWork 文档暂不支持预览，请先在对应 App 中移除密码",
+  iworkFormat: "无法解析此 iWork 文档（文件可能已损坏，或来自不受支持的版本）",
+  iworkPdfImage: "PDF 矢量图（暂不支持显示）",
+  iworkFloating: "以下浮动图片 / 文本框在原稿中为绝对定位，此处按出现顺序列出",
+  noticeFormatOffReload: (exts) => `已停用 ${exts}，重载插件后完全生效（已打开的标签页会关闭）`,
+  noticeReloadNow: "立即重载",
+  noticeReloadFailed: "Any Viewer：自动重载失败，请手动停用并重新启用插件",
+  resumeJump: (percent) => (percent !== null ? `上次阅读至 ${percent}%，点击跳转` : "继续上次阅读"),
   fragmentPageBadge: (n) => `第 ${n} 页`,
   fragmentPageRangeBadge: (a, b) => `第 ${a}–${b} 页`,
   fragmentPageOpenBadge: (n) => `第 ${n} 页起`,
@@ -151,12 +178,14 @@ const zh: Dict = {
   settingsLanguage: "界面语言 / Language",
   settingsLanguageDesc: "设置页与提示信息的显示语言。Auto 跟随 Obsidian 界面语言。",
   settingsFormats: "预览格式",
-  settingsFormatDesc: "关闭后本插件完全不接管该类型（不注册文件视图、不渲染嵌入），交由 Obsidian 或其他插件处理。修改后需重启 Obsidian 生效。",
+  settingsFormatDesc: "关闭后本插件完全不接管该类型（不注册文件视图、不渲染嵌入），交由 Obsidian 或其他插件处理。修改后立即生效：新打开的文件按新设置接管，已打开的标签页保持现状。",
   settingsEnableDocx: "Word 文档（.docx）",
   settingsEnableSheet: "电子表格（.xlsx / .xls / .csv / .tsv）",
   settingsEnablePptx: "演示文稿（.pptx）",
   settingsEnableHtml: "网页文件（.html / .htm）",
   settingsHtmlDesc: "以沙箱 iframe 方式在笔记内渲染。",
+  settingsEnableIwork: "Apple iWork（.pages / .key / .keynote / .numbers）",
+  settingsIworkDesc: "纯前端解析渲染：Pages 正文 / Keynote 幻灯片（支持 #page=N~M）/ Numbers 表格。默认关闭，避免与其他 iWork 插件抢占扩展名。",
   settingsFallbackCard: "未知类型文件卡片",
   settingsFallbackCardDesc: "无法预览的格式显示带图标、大小的文件卡片，点击用系统默认应用打开，Shift+点击在文件管理器中显示。",
   settingsAppearance: "嵌入外观",
@@ -168,6 +197,8 @@ const zh: Dict = {
   settingsStyleSettingsHintDesc: "安装 Style Settings 插件后，可在其面板调整 Any Viewer 的密度尺寸、文件图标颜色与形态。",
   settingsAllowScripts: "允许 HTML 运行脚本",
   settingsAllowScriptsDesc: "关闭后嵌入的 HTML 文件中的 JavaScript 不会执行（更安全，但交互页面会失效）。",
+  settingsTableStripe: "表格斑马纹（xlsx / Numbers）",
+  settingsTableStripeDesc: "为电子表格类预览显示隔行底色。默认关闭——Numbers/Xlsx 原稿自带底色时无需开启。",
 };
 
 const en: Dict = {
@@ -179,7 +210,7 @@ const en: Dict = {
   noticePasteFailed: (msg) => `Any Viewer: paste insert failed - ${msg}`,
   noticeDropFailed: (msg) => `Any Viewer: drop insert failed - ${msg}`,
   noticeRenderFailed: (name) => `Any Viewer: failed to render ${name}`,
-  noticeConflicts: (exts) => `Any Viewer: ${exts} already registered by another plugin — opening such files falls back to that plugin. Inline embeds and insertion are unaffected.`,
+  noticeConflicts: (exts) => `Any Viewer: ${exts} is handled by another plugin — those files open with that plugin. Inline embeds and insertion are unaffected. To change this, disable the matching format here or disable the other plugin.`,
   noticeOpenFailed: (msg) => `Any Viewer: failed to open - ${msg}`,
   noticeShellUnsupported: "Any Viewer: opening with the system app is not supported on this platform",
   noticeRevealUnsupported: "Any Viewer: revealing in the file manager is not supported on this platform",
@@ -197,6 +228,15 @@ const en: Dict = {
   cardClickHint: "Open with system app",
   cardOpenLabel: "Open with system app",
   unavailableTitle: "Cannot open inside Obsidian",
+  iworkLegacy: "Legacy iWork formats (Pages / Keynote / Numbers '08, '09 and older) are not supported yet",
+  iworkEncrypted: "Password-protected iWork documents are not supported yet — remove the password in the app first",
+  iworkFormat: "This iWork document could not be parsed (the file may be damaged, or from an unsupported version)",
+  iworkPdfImage: "PDF vector image (not rendered yet)",
+  iworkFloating: "Floating images / text boxes below are absolutely positioned in the original — listed in order of appearance",
+  noticeFormatOffReload: (exts) => `Disabled ${exts}. Reload the plugin for the change to fully apply (open tabs of that type will close)`,
+  noticeReloadNow: "Reload now",
+  noticeReloadFailed: "Any Viewer: auto-reload failed — please disable and re-enable the plugin manually",
+  resumeJump: (percent) => (percent !== null ? `Resume from ${percent}%` : "Resume reading"),
   fragmentPageBadge: (n) => `Page ${n}`,
   fragmentPageRangeBadge: (a, b) => `Pages ${a}–${b}`,
   fragmentPageOpenBadge: (n) => `From page ${n}`,
@@ -231,12 +271,14 @@ const en: Dict = {
   settingsLanguage: "Language / 界面语言",
   settingsLanguageDesc: "UI language for the settings tab and notices. Auto follows Obsidian's interface language.",
   settingsFormats: "Preview formats",
-  settingsFormatDesc: "When off, this plugin takes no part in that format at all (no file view, no embeds) — Obsidian or other plugins handle it. Restart required.",
+  settingsFormatDesc: "When off, this plugin takes no part in that format at all (no file view, no embeds) — Obsidian or other plugins handle it. Changes apply immediately: newly opened files follow the new setting; already-open tabs keep their view.",
   settingsEnableDocx: "Word documents (.docx)",
   settingsEnableSheet: "Spreadsheets (.xlsx / .xls / .csv / .tsv)",
   settingsEnablePptx: "Presentations (.pptx)",
-  settingsEnableHtml: "Web pages (.html / .htm)",
+  settingsEnableHtml: "Web pages (.html / .htm / .shtml / .xht / .xhtml)",
   settingsHtmlDesc: "Rendered inline in a sandboxed iframe.",
+  settingsEnableIwork: "Apple iWork (.pages / .key / .keynote / .numbers)",
+  settingsIworkDesc: "Pure-frontend parsing: Pages body text / Keynote slides (#page=N~M) / Numbers tables. Off by default to avoid claiming extensions from other iWork plugins.",
   settingsFallbackCard: "File card for unknown types",
   settingsFallbackCardDesc: "Formats that can't be previewed show a card with icon and size; click opens the system app, Shift+click reveals in the file manager.",
   settingsAppearance: "Embed appearance",
@@ -248,6 +290,8 @@ const en: Dict = {
   settingsStyleSettingsHintDesc: "Install the Style Settings plugin to tweak Any Viewer density, file icon colors and shapes in its panel.",
   settingsAllowScripts: "Allow scripts in HTML",
   settingsAllowScriptsDesc: "When off, JavaScript inside embedded HTML files won't run (safer, but interactive pages break).",
+  settingsTableStripe: "Table zebra stripes (xlsx / Numbers)",
+  settingsTableStripeDesc: "Show alternating row shading in spreadsheet-style previews. Off by default.",
 };
 
 const DICTS: Record<"zh" | "en", Dict> = { zh, en };
