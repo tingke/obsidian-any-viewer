@@ -1732,6 +1732,15 @@ body.av-custom-file-colors :is(.any-viewer-embed, .any-viewer-view) {
 /* numbers sheets */
 .any-viewer-numbers {
   padding: var(--av-space-4);
+  /* keep wide grids scrolling inside the pane instead of the document */
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: hidden;
+}
+
+.any-viewer-numbers .av-table-wrap {
+  max-width: 100%;
+  overflow-x: auto;
 }
 
 .av-sheet {

@@ -120,8 +120,8 @@ export async function renderIworkPages(stage: HTMLElement, data: ArrayBuffer, op
     if (model.floating.length) {
       const sec = root.createDiv({ cls: "av-floating" });
       sec.createDiv({ cls: "av-floating-caption", text: opts.strings.floating });
-      for (const d of model.floating) {
-        await emitDrawable(sec, d, pkg, opts.strings);
+      for (const f of model.floating) {
+        await emitDrawable(sec, f.drawable, pkg, opts.strings);
       }
     }
     return;
@@ -171,7 +171,41 @@ export async function renderIworkPages(stage: HTMLElement, data: ArrayBuffer, op
   if (current.length) pages.push(current);
   measurer.detach();
 
-  for (const pageItems of pages) {
+  // Which page does each paragraph's anchor land on? Floating objects keep
+  // their own page-local coordinates, so they must be drawn on the page that
+  // holds the paragraph they were anchored after (Pages' page layout).
+  const pageOfPara = new Map<number, number>();
+  for (const [pageIdx, pageItems] of pages.entries()) {
+    let cursor = 0;
+    for (const item of pageItems) {
+      if (item.kind === "para") {
+        pageOfPara.set(cursor, pageIdx);
+        cursor++;
+      }
+    }
+  }
+  const floatsByPage = new Map<number, typeof model.floating>();
+  let lastPage = pages.length - 1;
+  for (const f of model.floating) {
+    let pageIdx: number;
+    if (f.pageIndex !== undefined && f.pageIndex >= 0) {
+      pageIdx = Math.min(f.pageIndex, lastPage);
+    } else if (f.afterPara !== undefined) {
+      pageIdx = pageOfPara.get(f.afterPara) ?? lastPage;
+    } else {
+      pageIdx = 0;
+    }
+    if (pageIdx < 0) pageIdx = 0;
+    const list = floatsByPage.get(pageIdx) ?? [];
+    list.push(f);
+    floatsByPage.set(pageIdx, list);
+  }
+
+  const pageOriginX = marginLeft;
+  const pageOriginY = marginTop;
+  const contentWidthF = contentWidthPt;
+
+  for (const [pageIdx, pageItems] of pages.entries()) {
     const page = root.createDiv({ cls: "av-page" });
     page.setCssProps({
       paddingTop: `${Math.round(marginTop)}pt`,
@@ -185,6 +219,27 @@ export async function renderIworkPages(stage: HTMLElement, data: ArrayBuffer, op
     // Rewrite the moved subtree's inline pt values into cqw against the page
     // width — the layout scales proportionally with the display width.
     rescaleTree(page, pageWidthPt);
+
+    // Positioned (floating) objects — absolute boxes in page coordinates.
+    const floats = floatsByPage.get(pageIdx);
+    if (floats?.length) {
+      for (const f of floats) {
+        const g = f.drawable.k === "skip" ? undefined : f.drawable.geometry;
+        if (!g) continue;
+        const holder = page.createDiv({ cls: "av-float" });
+        // Page-local coordinates: subtract the document margins, then express
+        // as percentages of the content box so rescale-free cqw sizing holds.
+        holder.setCssProps({
+          left: `${round2(((g.x - pageOriginX) / contentWidthF) * 100)}%`,
+          top: `${round2(((g.y - pageOriginY) / (pageHeightPt - marginTop - marginBottom)) * 100)}%`,
+          width: `${round2((g.w / contentWidthF) * 100)}%`,
+          height: g.h > 0 ? `${round2((g.h / (pageHeightPt - marginTop - marginBottom)) * 100)}%` : "auto",
+        });
+        await emitDrawable(holder, f.drawable, pkg, opts.strings, true);
+      }
+      rescaleTree(page, pageWidthPt);
+    }
+
     if (model.footerText) {
       const footer = page.createDiv({ cls: "av-page-footer", text: model.footerText });
       footer.setCssProps({ bottom: `${Math.max(12, Math.round(marginBottom / 2))}pt` });
@@ -559,32 +614,47 @@ function applyCellVisual(td: HTMLElement, cell: CellModel): void {
 /** Shared fill/contrast application for table cells and canvas shapes. */
 function applyFillVisual(el: HTMLElement, fill: string | undefined, hasExplicitColor: boolean): void {
   if (!fill) return;
-  const m = /rgb\((\d+)[ ]+(\d+)[ ]+(\d+)/.exec(fill);
-  if (!m) return;
-  const r = Number(m[1]);
-  const g = Number(m[2]);
-  const b = Number(m[3]);
-  const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-  const chroma = Math.max(r, g, b) - Math.min(r, g, b);
-  if (lum >= 0.93 && chroma < 10) return; // white/neutral → theme shows through
-  // Gradients are invalid for backgroundColor — route them to background.
-  if (fill.startsWith("linear-gradient")) {
+  // Gradients first: the value contains rgb(...) stops, so a color-first check
+  // would either mis-read the first stop or drop the gradient entirely.
+  // backgroundColor cannot hold a gradient — it belongs in backgroundImage.
+  if (fill.includes("gradient")) {
     el.style.backgroundImage = fill;
     return;
   }
+  // Modern CSS rgb() may carry an alpha channel ("rgb(10 27 61 / 62%)") —
+  // Keynote's backdrop scrims rely on it, so parse it instead of skipping.
+  const m = /rgb\((\d+)[ ,]+(\d+)[ ,]+(\d+)(?:\s*\/\s*([\d.]+)(%)?)?/.exec(fill);
+  if (!m) {
+    // Any other valid CSS color (named, hex) is better than dropping the fill.
+    el.style.backgroundColor = fill;
+    return;
+  }
+  const r = Number(m[1]);
+  const g = Number(m[2]);
+  const b = Number(m[3]);
+  const alpha = m[4] !== undefined ? (m[5] ? Number(m[4]) / 100 : Number(m[4])) : 1;
+  const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  const chroma = Math.max(r, g, b) - Math.min(r, g, b);
+  // Fully transparent paint is meaningless; near-white opaque paint lets the
+  // theme surface show through (documented behaviour for light documents).
+  if (alpha <= 0.01) return;
+  if (alpha >= 0.99 && lum >= 0.93 && chroma < 10) return;
   el.style.backgroundColor = fill;
   // Explicit text color (documented style) wins; luminance white is only a
   // contrast fallback when the text style doesn't name a color itself.
-  if (lum < 0.6 && !hasExplicitColor) el.setCssProps({ color: "rgb(255 255 255)" });
+  if (alpha >= 0.5 && lum < 0.6 && !hasExplicitColor) el.setCssProps({ color: "rgb(255 255 255)" });
 }
 
 // ---------------------------------------------------------------------------
 // Keynote slides
 // ---------------------------------------------------------------------------
 
-/** Creator Studio slide coordinate space (pt). */
+/** Creator Studio slide coordinate space — Keynote 16:9 logical canvas. */
 const SLIDE_W = 960;
 const SLIDE_H = 540;
+/** Full-size Keynote slide canvas: modern decks carry geometry in this space. */
+const SLIDE_W_LARGE = 1920;
+const SLIDE_H_LARGE = 1080;
 
 /**
  * Canvas slide: every drawable carries explicit geometry in the 960×540pt
@@ -607,17 +677,22 @@ async function emitSlide(
   type Placed = Drawable & { geometry: { x: number; y: number; w: number; h: number } };
   const positioned = slide.drawables.filter((d): d is Placed => d.k !== "skip" && "geometry" in d && d.geometry != null);
   if (positioned.length) {
+    // Decks are authored on either a 960×540 or a 1920×1080 canvas (Keynote's
+    // default slide size). Normalise per deck from the content extent — using
+    // a fixed 960 basis double-scales 1920-based decks and pushes every object
+    // off the slide.
+    const basis = slideBasis(positioned);
     const canvas = el.createDiv({ cls: "av-slide-canvas" });
     for (const d of positioned) {
       const g = d.geometry;
       const box = canvas.createDiv({ cls: "av-drawable" });
       box.setCssProps({
-        left: `${round1((g.x / SLIDE_W) * 100)}%`,
-        top: `${round1((g.y / SLIDE_H) * 100)}%`,
-        width: `${round1((g.w / SLIDE_W) * 100)}%`,
-        height: g.h > 0 ? `${round1((g.h / SLIDE_H) * 100)}%` : "auto",
+        left: `${round1((g.x / basis.w) * 100)}%`,
+        top: `${round1((g.y / basis.h) * 100)}%`,
+        width: `${round1((g.w / basis.w) * 100)}%`,
+        height: g.h > 0 ? `${round1((g.h / basis.h) * 100)}%` : "auto",
       });
-      await emitDrawableContent(box, d, pkg, strings, dark, 960);
+      await emitDrawableContent(box, d, pkg, strings, dark, basis.w);
     }
   } else {
     // Legacy fallback: placeholder flow rendering
@@ -631,6 +706,27 @@ async function emitSlide(
 
 function round1(v: number): number {
   return Math.round(v * 10) / 10;
+}
+
+/**
+ * Slide canvas size for one deck. Keynote authors on 960×540 or 1920×1080;
+ * pick the standard size that contains the deck's content extent (closest
+ * match with a margin), so relative positions stay intact.
+ */
+function slideBasis(placed: Array<{ geometry: { x: number; y: number; w: number; h: number } }>): { w: number; h: number } {
+  let maxRight = 0;
+  let maxBottom = 0;
+  for (const d of placed) {
+    const g = d.geometry;
+    maxRight = Math.max(maxRight, g.x + g.w);
+    maxBottom = Math.max(maxBottom, g.y + g.h);
+  }
+  const large = maxRight > SLIDE_W * 1.25 || maxBottom > SLIDE_H * 1.25;
+  return large ? { w: SLIDE_W_LARGE, h: SLIDE_H_LARGE } : { w: SLIDE_W, h: SLIDE_H };
+}
+
+function round2(v: number): number {
+  return Math.round(v * 100) / 100;
 }
 
 /** Canvas text scales with the card: convert pt values to container-query

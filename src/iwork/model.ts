@@ -99,13 +99,23 @@ export interface SheetModel {
 }
 
 /** One rendered page card: paras + anchored blocks + optional banner background. */
+export interface PageFloating {
+  drawable: Drawable;
+  /** Paragraph after which this positioned object is anchored. */
+  afterPara?: number;
+  /** Original drawable record, used to suppress duplicate attachment references. */
+  ref?: number;
+  /** Explicit document page index for floating master/page-group objects. */
+  pageIndex?: number;
+}
+
 export interface PagesDocModel {
   /** Body paragraphs in document order (flowing document, Pages-style). */
   paras: ParaModel[];
   /** Blocks anchored after a paragraph (tables/textboxes/images in flow). */
   blocks: Array<{ afterPara: number; drawable: Drawable }>;
-  /** Page-positioned drawables (geometry beyond the anchor point) — absolute layer. */
-  floating: Drawable[];
+  /** Positioned drawables outside the text flow. */
+  floating: PageFloating[];
   pageWidthPt?: number;
   pageHeightPt?: number;
   /** Document margins (pt). */
@@ -469,16 +479,21 @@ export function storageToParas(pkg: IworkPackage, storage: IworkMsg | null): Par
     for (let i = 0; i < paraEntries.length; i++) {
       const start = Math.min(Math.max(paraEntries[i].pos, 0), total);
       const end = i + 1 < paraEntries.length ? Math.min(paraEntries[i + 1].pos, total) : total;
-      if (end > start) ranges.push({ start, end, ref: paraEntries[i].ref });
+      // Preserve zero-length ranges: consecutive paragraph entries represent
+      // deliberate blank paragraphs (Pages uses them for visual spacing/page layout).
+      if (end >= start) ranges.push({ start, end, ref: paraEntries[i].ref });
     }
   } else {
     ranges.push({ start: 0, end: total });
   }
 
   for (const range of ranges) {
+    const rangeAttachments = legacy
+      ? []
+      : attachments.filter((a) => a.pos >= range.start && (a.pos < range.end || (range.end === total && a.pos <= range.end)));
     const runs = legacy
       ? [{ k: "text", text: runes.slice(range.start, range.end).join("") } as Run]
-      : runsForRange(pkg, runes, range.start, range.end, charEntries, attachments, memo);
+      : runsForRange(pkg, runes, range.start, range.end, charEntries, rangeAttachments, memo);
     // The paragraph separator rune sits at the END of each range — strip it
     // from the last text run; drop paragraphs that become empty.
     trimRunsTail(runs);
@@ -1107,12 +1122,15 @@ export function buildPagesModel(pkg: IworkPackage): PagesDocModel {
   // means a page-positioned drawable; otherwise it's a block anchored at the
   // paragraph it sat in.
   const hoistedBlocks: Array<{ afterPara: number; drawable: Drawable }> = [];
-  const hoistedFloating: Drawable[] = [];
+  const hoistedFloating: PageFloating[] = [];
   const kept: ParaModel[] = [];
   let coverDone = false;
   // Poster brochures anchor the SAME banner image at every paragraph — Pages
   // stacks identical copies at one spot, showing one. Keep the first.
   const seenAnchors = new Set<string>();
+  // Same rule for page-positioned objects: they are anchored by several
+  // paragraphs but exist once, so dedupe by drawable record id.
+  const seenFloating = new Set<number>();
   for (const para of paras) {
     const rest: Run[] = [];
     const paraBlocks: Drawable[] = [];
@@ -1121,7 +1139,11 @@ export function buildPagesModel(pkg: IworkPackage): PagesDocModel {
         const d = run.drawable;
         const g = d.k === "skip" ? undefined : d.geometry;
         if (g && (Math.abs(g.x) > 4 || Math.abs(g.y) > 4)) {
-          hoistedFloating.push(d);
+          const sig = run.ref ?? -1;
+          if (sig < 0 || !seenFloating.has(sig)) {
+            if (sig >= 0) seenFloating.add(sig);
+            hoistedFloating.push({ drawable: d, afterPara: kept.length, ref: run.ref });
+          }
         } else {
           const sig = run.ref !== undefined
             ? `ref:${run.ref}`
@@ -1160,10 +1182,11 @@ export function buildPagesModel(pkg: IworkPackage): PagesDocModel {
     for (const d of paraBlocks) hoistedBlocks.push({ afterPara: after, drawable: d });
   }
 
-  const floating: Drawable[] = hoistedFloating;
+  const floating: PageFloating[] = hoistedFloating;
   const floatingRef = doc ? refField(doc, "floating_drawables") : undefined;
   const floatingMsg = floatingRef !== undefined ? deref(pkg, floatingRef) : null;
   for (const group of msgList(floatingMsg, "page_groups")) {
+    const pageIndex = numField(group, "page_index");
     const refs = [
       ...msgList(group, "drawables"),
       ...msgList(group, "foreground_drawables"),
@@ -1172,8 +1195,11 @@ export function buildPagesModel(pkg: IworkPackage): PagesDocModel {
     for (const entry of refs) {
       const drawableRef = refField(entry, "drawable");
       if (drawableRef === undefined) continue;
+      if (seenFloating.has(drawableRef)) continue;
       const drawable = buildDrawable(pkg, drawableRef);
-      if (drawable.k !== "skip") floating.push(drawable);
+      if (drawable.k === "skip") continue;
+      seenFloating.add(drawableRef);
+      floating.push({ drawable, pageIndex, ref: drawableRef });
     }
   }
 
