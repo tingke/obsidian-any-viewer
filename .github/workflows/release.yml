@@ -34,6 +34,7 @@ jobs:
           test -f styles.css
           test -f manifest.json
           test -f exceljs.js
+          test -f pptx.js
 
       - name: Lint manifest & versions consistency (on tag)
         if: startsWith(github.ref, 'refs/tags/')
@@ -61,6 +62,7 @@ jobs:
             manifest.json
             styles.css
             exceljs.js
+            pptx.js
 
       - name: Generate build provenance attestations (on tag)
         if: startsWith(github.ref, 'refs/tags/')
@@ -71,6 +73,7 @@ jobs:
             manifest.json
             styles.css
             exceljs.js
+            pptx.js
 
       - name: Extract release notes from CHANGELOG.md (on tag)
         if: startsWith(github.ref, 'refs/tags/')
@@ -99,5 +102,6 @@ jobs:
             manifest.json
             styles.css
             exceljs.js
+            pptx.js
           body_path: ${{ runner.temp }}/release-notes.md
           generate_release_notes: true

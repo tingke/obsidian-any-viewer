@@ -6,10 +6,13 @@ import type { ParsedFragment } from "./fragment";
 import type { ReadingPosition } from "./positions";
 import { getRenderer, kindForExt, RenderKind } from "./renderers";
 import { createSearchBar, type SearchBarController } from "./search";
-import { ANY_VIEW_TYPE, openFileExternally } from "./util";
+import { ANY_VIEW_TYPE, openFileExternally, takePendingFragment } from "./util";
 
 // View type id lives in util.ts (shared with openFileWithFragment there);
 // re-exported for the existing import sites.
+/** Below this scroll offset a saved position counts as "at the top" — no
+ *  resume prompt (opening at the top IS the remembered position). */
+const RESUME_BAR_MIN_SCROLL = 150;
 export { ANY_VIEW_TYPE };
 
 /** Full-pane view for office/html files opened from the file explorer. */
@@ -36,6 +39,9 @@ export class AnyViewerFileView extends FileView {
    *  recreated on every render, so register()-lifetime cleanups would let the
    *  old listeners linger on detached elements until the pane closes. */
   private detachStageListeners?: () => void;
+  /** Floating resume prompt (v0.8 视频-网站式续读) + its auto-hide timer. */
+  private resumeBar: HTMLElement | null = null;
+  private resumeBarTimer?: number;
 
   constructor(leaf: WorkspaceLeaf, plugin: AnyViewerPlugin) {
     super(leaf);
@@ -94,9 +100,10 @@ export class AnyViewerFileView extends FileView {
   }
 
   async onLoadFile(file: TFile): Promise<void> {
-    // A fresh openFile (explorer click, link click…) starts unlocated;
-    // openFileWithFragment re-applies its hint right after via applyFragment().
-    this.pendingLocate = undefined;
+    // Consume a pending deep-link fragment (set by openFileWithFragment
+    // BEFORE openFile) — single render, straight to the fragment: no
+    // progress-position flash, no double parse. Absent → normal open.
+    this.pendingLocate = takePendingFragment(file.path) ?? undefined;
     await this.render(file);
   }
 
@@ -133,8 +140,10 @@ export class AnyViewerFileView extends FileView {
         sheet: s.enableSheet,
         pptx: s.enablePptx,
         html: s.enableHtml,
+        iwork: s.enableIwork,
         card: s.enableFallbackCard,
       }) ?? "card";
+    // copy-as-Markdown action exists once per pane; visible for docx only
 
     // Close before emptying: a pending debounce would re-highlight the fresh
     // stage with a stale query. Same-file re-renders carry query/open state.
@@ -154,9 +163,11 @@ export class AnyViewerFileView extends FileView {
     this.contentEl.empty();
     this.contentEl.addClass("any-viewer-view");
 
-    // In-document search (v0.6 M2): tabs of docx/sheet/pptx only — html text
-    // lives inside its iframe and card kinds have nothing to search.
-    const searchSupported = kind === "docx" || kind === "sheet" || kind === "pptx";
+    // In-document search (v0.6 M2): tabs of docx/sheet/pptx/txt/iwork — html
+    // text lives inside its iframe and card kinds have nothing to search.
+    const searchSupported =
+      kind === "docx" || kind === "sheet" || kind === "pptx" ||
+      kind === "pages" || kind === "keynote" || kind === "numbers";
     this.search = searchSupported
       ? createSearchBar(() => this.contentEl.querySelector<HTMLElement>(".any-viewer-stage"), t(this.plugin.settings))
       : undefined;
@@ -206,7 +217,7 @@ export class AnyViewerFileView extends FileView {
     await renderFileInto(this.plugin, frame, file, kind, {
       locate: this.pendingLocate,
       direct: true,
-      memorySheet: kind === "sheet" ? mem?.sheet : undefined,
+      memorySheet: kind === "sheet" || kind === "numbers" ? mem?.sheet : undefined,
       htmlSource: kind === "html" ? this.htmlSourceMode : undefined,
       pptxWidth: Math.max(480, Math.min(1080, this.contentEl.clientWidth || 900)),
       pptxHeight: Math.max(300, this.contentEl.clientHeight - 40 || 500),
@@ -221,7 +232,13 @@ export class AnyViewerFileView extends FileView {
     // scrollbar on top of the viewer's own one in the tab view.
     const stage = frame.querySelector<HTMLElement>(".any-viewer-stage");
     if (stage && !stage.classList.contains("no-scroll")) stage.classList.add("fills");
-    if (!stage || kind === "card") return;
+    if (!stage) return;
+    // Card-in-tab (format off / unknown type): center the card in the pane —
+    // top-aligned looked broken in tall panes (v0.8 实测反馈 #4).
+    if (kind === "card") {
+      stage.addClass("any-viewer-stage-card");
+      return;
+    }
 
     // Restore carried search state once content exists (same file only).
     if (this.search && prevOpen && prevQuery && prevSearchPath === file.path) {
@@ -243,13 +260,79 @@ export class AnyViewerFileView extends FileView {
     }
 
     // Reading-position memory — TAB channel only (embeds never participate).
-    if (!this.pendingLocate) this.restoreReadingPosition(kind, stage, mem);
-    teardown.push(this.trackReadingPosition(kind, stage, file));
+    // Reading-position memory — TAB channel only (embeds never participate).
+    // Normal open with a saved position: DON'T silently jump (v0.8 实测反馈
+    // 视频-网站式续读) — open at the top and float a resume bar; the user
+    // decides whether to jump back. Deep-link opens locate instead (locate
+    // wins) and never touch memory. memorySheet still restores the active
+    // worksheet at render time — that's "which sheet", not "where you were".
+    if (!this.pendingLocate && !frame.dataset.avRenderFailed) {
+      if (mem && mem.scroll >= RESUME_BAR_MIN_SCROLL) {
+        // sheet 记忆已由 renderFileInto 的 memorySheet 恢复；滚动位置改为提示条
+        this.showResumeBar(kind, stage, file, mem);
+      } else {
+        this.restoreReadingPosition(kind, stage, mem);
+      }
+    }
+    teardown.push(this.trackReadingPosition(kind, stage, file, this.pendingLocate ? Date.now() + 1500 : 0));
     // Sidebar outline (v0.6 M1) — docx headings; other kinds have no hook.
     this.renderOutlinePanel(kind, stage);
     this.detachStageListeners = () => {
       for (const fn of teardown) fn();
     };
+  }
+
+  /**
+   * Video-site style resume prompt (v0.8 实测反馈): a floating pill at the
+   * bottom of the pane — "上次阅读至 N%，点击跳转" + close. Jumping calls
+   * restoreReadingPosition (renderer-specific override honored); scrolling
+   * the document dismisses the bar (the user has taken control).
+   */
+  private showResumeBar(kind: RenderKind, stage: HTMLElement, file: TFile, mem: ReadingPosition): void {
+    this.dismissResumeBar();
+    const renderer = getRenderer(kind);
+    const surface = renderer.scrollSurface ? renderer.scrollSurface(stage) : stage;
+    const T = t(this.plugin.settings);
+    const bar = this.contentEl.createDiv({ cls: "any-viewer-resume-bar" });
+    this.resumeBar = bar;
+
+    const max = surface ? surface.scrollHeight - surface.clientHeight : 0;
+    const percent = surface && max > 0 ? Math.min(100, Math.max(0, Math.round((mem.scroll / max) * 100))) : null;
+    // 读到 100% 的文档无需续读提示（已读完）；无法测量时仍展示纯文字版
+    if (percent === 100) return;
+
+    const dismiss = (): void => {
+      bar.remove();
+      if (this.resumeBar === bar) this.resumeBar = null;
+      window.clearTimeout(this.resumeBarTimer);
+    };
+    this.resumeBarTimer = window.setTimeout(dismiss, 15000);
+
+    const jump = bar.createSpan({ cls: "any-viewer-resume-jump", text: T.resumeJump(percent) });
+    jump.setAttribute("role", "button");
+    jump.setAttribute("tabindex", "0");
+    jump.addEventListener("click", () => {
+      dismiss();
+      this.restoreReadingPosition(kind, stage, mem);
+    });
+    jump.addEventListener("keydown", (ev) => {
+      if (ev.key !== "Enter" && ev.key !== " ") return;
+      ev.preventDefault();
+      dismiss();
+      this.restoreReadingPosition(kind, stage, mem);
+    });
+    const close = bar.createSpan({ cls: "any-viewer-resume-close clickable-icon" });
+    close.appendChild(getIcon("x") as unknown as HTMLElement);
+    close.addEventListener("click", dismiss);
+
+    // taking control of the scroll position dismisses the bar
+    if (surface) surface.addEventListener("scroll", dismiss, { passive: true });
+  }
+
+  private dismissResumeBar(): void {
+    this.resumeBar?.remove();
+    this.resumeBar = null;
+    window.clearTimeout(this.resumeBarTimer);
   }
 
   /** Build the docx outline sidebar; no-op for kinds without a hook/entries. */
@@ -313,13 +396,21 @@ export class AnyViewerFileView extends FileView {
 
   /** Record the scroll position (debounced) + active worksheet while reading.
    *  Returns the teardown for the per-render listener cleanup. */
-  private trackReadingPosition(kind: RenderKind, stage: HTMLElement, file: TFile): () => void {
+  /**
+   * Record the scroll position (debounced) + active worksheet while reading.
+   * `guardUntil`: deep-link opens pass a timestamp — scroll events fired by
+   * the locate jump itself are ignored while the guard is active, so the
+   * fragment position does not overwrite the remembered reading position;
+   * genuine scrolling after the jump records normally.
+   */
+  private trackReadingPosition(kind: RenderKind, stage: HTMLElement, file: TFile, guardUntil = 0): () => void {
     const renderer = getRenderer(kind);
     const surface = renderer.scrollSurface ? renderer.scrollSurface(stage) : stage;
     // null = the kind scrolls somewhere memory cannot reach (html iframe).
     if (!surface) return () => {};
     let timer: number | undefined;
     const onScroll = () => {
+      if (Date.now() < guardUntil) return;
       window.clearTimeout(timer);
       timer = window.setTimeout(() => {
         this.plugin.noteReadingPosition(file.path, {

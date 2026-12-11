@@ -27,7 +27,7 @@ esbuild.buildSync({
 
 let failures = 0;
 try {
-  const { parseFragment, formatCellRange, OPEN_END } = require(outFile);
+  const { parseFragment, formatCellRange, OPEN_END, splitLinkFragment } = require(outFile);
   const pages = (raw, kind = "pptx") => {
     const f = parseFragment(raw, kind);
     return f && f.type === "pages" ? [f.start, f.end] : null;
@@ -59,6 +59,31 @@ try {
   assert.equal(h2.type, "heading");
   assert.equal(h2.text, "第三章 结论");
   assert.equal(parseFragment("非功能需求", "pptx"), null); // pptx unchanged
+  // --- keynote (slides = pages, same grammar as pptx) ---
+  assert.deepEqual(pages("page=2", "keynote"), [2, 2]);
+  assert.deepEqual(pages("3", "keynote"), [3, 3]);
+  assert.deepEqual(pages("page=2~4", "keynote"), [2, 4]);
+  assert.deepEqual(pages("2~", "keynote"), [2, OPEN_END]);
+  assert.equal(pages("page=0", "keynote"), null);
+  assert.equal(parseFragment("第2页", "keynote"), null); // non-page text stays unparsed
+  // pages (Pages flow documents) have NO fragment grammar — everything falls
+  // through to null → whole-file render (silent fallback rule). numbers now
+  // shares the sheet grammar (see the numbers section below).
+  assert.equal(parseFragment("page=3", "pages"), null);
+  assert.equal(parseFragment("第2页", "pages"), null);
+
+  // --- numbers shares the sheet grammar (Apple spreadsheet ≡ xlsx) ---
+  const sheetFrag = (raw, kind = "numbers") => {
+    const f = parseFragment(raw, kind);
+    return f && f.type === "sheet" ? f.name : f && f.type === "sheetRange" ? [f.sheet, f.range.sc, f.range.sr, f.range.ec, f.range.er, f.isRowForm] : null;
+  };
+  assert.equal(sheetFrag("Sheet 2"), "Sheet 2");
+  assert.deepEqual(sheetFrag("A1:D10"), [undefined, 1, 1, 4, 10, false]);
+  assert.deepEqual(sheetFrag("5:20", "numbers"), [undefined, 1, 5, 0, 20, true]);
+  assert.deepEqual(sheetFrag("财报!B2:C6"), ["财报", 2, 2, 3, 6, false]);
+  // arbitrary text is a (possibly unresolved) sheet name — same as xlsx:
+  // not-found names fall back to the first sheet with a console warn.
+  assert.equal(sheetFrag("第2页"), "第2页");
   // "page=abc" on docx: an explicit page= prefix that fails to parse is
   // UNPARSED, not a heading — null → whole-document fallback, without the
   // futile 20-frame heading retry or the misleading "标题 page=abc" badge.
@@ -101,6 +126,39 @@ try {
   assert.equal(h.type, "element");
   assert.equal(h.id, "header");
   assert.equal(parseFragment("anything", "card"), null);
+
+  // sheet row form untouched (kind-isolated dispatch)
+  const sIso = parseFragment("5:20", "sheet");
+  assert.equal(sIso.type, "sheetRange");
+  assert.equal(sIso.isRowForm, true);
+  // iWork deferred (v0.8 C 撤下): unknown kinds return null — no fragments
+  assert.equal(parseFragment("5:20", "iwork"), null);
+
+  // --- link-channel fragment splitting (v0.8 B) ---
+  // `[[file.ext#frag]]` → path + fragment; first "#" wins
+  const l1 = splitLinkFragment("报告.docx#结论");
+  assert.equal(l1.path, "报告.docx");
+  assert.equal(l1.fragmentRaw, "结论");
+  const l2 = splitLinkFragment("deck.pptx#page=3");
+  assert.equal(l2.path, "deck.pptx");
+  assert.equal(l2.fragmentRaw, "page=3");
+  const l3 = splitLinkFragment("表.xlsx#Sheet2!A1:C8");
+  assert.equal(l3.path, "表.xlsx");
+  assert.equal(l3.fragmentRaw, "Sheet2!A1:C8");
+  const l4 = splitLinkFragment("纪要.txt#5:20");
+  assert.equal(l4.fragmentRaw, "5:20");
+  // percent escapes decode on both sides; a "%" must never open a fragment
+  const l5 = splitLinkFragment("my%20file%23x.txt#5:20");
+  assert.equal(l5.path, "my file#x.txt");
+  assert.equal(l5.fragmentRaw, "5:20");
+  // no fragment / same-note heading → null (native handling)
+  assert.equal(splitLinkFragment("plain.docx"), null);
+  assert.equal(splitLinkFragment("#heading"), null);
+  assert.equal(splitLinkFragment("#heading#sub"), null);
+  // bad percent escapes keep the raw text
+  const l6 = splitLinkFragment("a%zz.txt#5:20");
+  assert.equal(l6.path, "a%zz.txt");
+
 
   // --- formatCellRange ---
   assert.equal(formatCellRange({ sc: 1, sr: 1, ec: 4, er: 10 }), "A1:D10");

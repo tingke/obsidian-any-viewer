@@ -115,11 +115,30 @@ const chunkContext = await esbuild.context({
   plugins: [neutralizePlugin("exceljs.js")],
 });
 
+// Lazy pptx-preview chunk (v0.8 体积优化): pptx-preview + echarts + zrender
+// + lodash — require()d on the first pptx render (src/pptx-lazy.ts).
+const pptxContext = await esbuild.context({
+  banner: { js: banner },
+  entryPoints: ["scripts/pptx-chunk.cjs"],
+  bundle: true,
+  platform: "browser",
+  format: "cjs",
+  target: "es2022",
+  logLevel: "error",
+  sourcemap: prod ? false : "inline",
+  treeShaking: true,
+  outfile: "pptx.js",
+  minify: prod,
+  plugins: [neutralizePlugin("pptx.js")],
+});
+
 if (prod) {
   await context.rebuild();
   await chunkContext.rebuild();
+  await pptxContext.rebuild();
   process.exit(0);
 } else {
   await context.watch();
   await chunkContext.watch();
+  await pptxContext.watch();
 }

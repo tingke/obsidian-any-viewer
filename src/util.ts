@@ -8,10 +8,22 @@ import { t } from "./i18n";
 export const DOCX_EXTS = ["docx"];
 export const SHEET_EXTS = ["xlsx", "xls", "csv", "tsv"];
 export const PPTX_EXTS = ["pptx"];
+/** v0.8 F1: real-world HTML variants (.shtml SSI pages, .xht/.xhtml XML serialization). */
 export const HTML_EXTS = ["html", "htm"];
+/** Apple iWork: one family toggle, three apps/exts (Pages/Keynote/Numbers). */
+export const PAGES_EXTS = ["pages"];
+export const KEY_EXTS = ["key", "keynote"];
+export const NUMBERS_EXTS = ["numbers"];
+export const IWORK_EXTS = [...PAGES_EXTS, ...KEY_EXTS, ...NUMBERS_EXTS];
 
 /** All extensions that get a dedicated Any Viewer tab view. */
-export const VIEWABLE_EXTS = [...DOCX_EXTS, ...SHEET_EXTS, ...PPTX_EXTS, ...HTML_EXTS];
+export const VIEWABLE_EXTS = [
+  ...DOCX_EXTS,
+  ...SHEET_EXTS,
+  ...PPTX_EXTS,
+  ...HTML_EXTS,
+  ...IWORK_EXTS,
+];
 
 /**
  * View type id for Any Viewer tab views. Defined here so view.ts can
@@ -90,7 +102,9 @@ const EXT_ICONS: Record<string, string> = {
   docx: "file-text", doc: "file-text", rtf: "file-text", odt: "file-text", txt: "file-text", log: "file-text",
   xlsx: "file-spreadsheet", xls: "file-spreadsheet", csv: "file-spreadsheet", tsv: "file-spreadsheet",
   pptx: "presentation", ppt: "presentation",
-  html: "file-code", htm: "file-code", xml: "file-code", js: "file-code", ts: "file-code", py: "file-code", css: "file-code",
+  pages: "file-text", key: "presentation", keynote: "presentation", numbers: "file-spreadsheet",
+  html: "file-code", htm: "file-code",
+  xml: "file-code", js: "file-code", ts: "file-code", py: "file-code", css: "file-code",
   zip: "file-archive", rar: "file-archive", "7z": "file-archive", tar: "file-archive", gz: "file-archive", bz2: "file-archive",
   exe: "package", msi: "package", dmg: "package", pkg: "package", apk: "package", app: "package", iso: "disc",
   json: "braces", md: "file-text",
@@ -156,9 +170,11 @@ export function pluginAbsolutePath(app: App, manifestDir: string): string | null
   return null;
 }
 
-/** Open a vault file with the OS default application. */
-export function openFileExternally(plugin: AnyViewerPlugin, file: TFile): void {
-  const app = plugin.app;
+/** Open a vault file with the OS default application.
+ *  Mobile (v0.8 A): no Electron shell — fall back to Obsidian's own
+ *  "open with default app" so the button works instead of dead-ending in a
+ *  "platform unsupported" notice (task A2: a dignified mobile path). */
+export function openFileExternally(plugin: AnyViewerPlugin, file: TFile): void {  const app = plugin.app;
   const shell = getElectronShell();
   const path = vaultAbsolutePath(app, file);
   if (shell && typeof shell.openPath === "function") {
@@ -174,6 +190,18 @@ export function openFileExternally(plugin: AnyViewerPlugin, file: TFile): void {
       return;
     } catch (err) {
       console.error("[Any Viewer] openPath failed", err);
+    }
+  }
+  // Mobile path: Obsidian ships a system open on all platforms since 1.4
+  // (app.openWithDefaultApp). Guarded feature-detect — older mobile builds
+  // still get the notice.
+  const withDefault = (app as { openWithDefaultApp?: (path: string) => void }).openWithDefaultApp;
+  if (typeof withDefault === "function") {
+    try {
+      withDefault.call(app, file.path);
+      return;
+    } catch (err) {
+      console.error("[Any Viewer] openWithDefaultApp failed", err);
     }
   }
   new Notice(t(plugin.settings).noticeShellUnsupported);
@@ -192,17 +220,40 @@ export function openFileExternally(plugin: AnyViewerPlugin, file: TFile): void {
 const OPEN_DEDUP_WINDOW_MS = 600;
 let lastFragmentOpen: { key: string; at: number } | null = null;
 
+/**
+ * Pending deep-link fragments keyed by path (v0.8 实测反馈 #5): set before
+ * openFile so the FIRST render opens straight at the fragment — no
+ * progress-position flash, no double parse. Consumed by AnyViewerFileView
+ * in onLoadFile (one-shot); openFileWithFragment clears any unconsumed
+ * entry afterwards and falls back to applyFragment.
+ */
+const pendingFragments = new Map<string, ParsedFragment>();
+
+/** Consume the pending fragment for a path (null when none). */
+export function takePendingFragment(path: string): ParsedFragment | null {
+  const frag = pendingFragments.get(path) ?? null;
+  if (frag) pendingFragments.delete(path);
+  return frag;
+}
+
 export async function openFileWithFragment(app: App, file: TFile, frag?: ParsedFragment): Promise<void> {
   const key = `${file.path}\n${frag?.raw ?? ""}`;
   const now = Date.now();
   if (lastFragmentOpen && lastFragmentOpen.key === key && now - lastFragmentOpen.at < OPEN_DEDUP_WINDOW_MS) return;
   lastFragmentOpen = { key, at: now };
+  if (frag) pendingFragments.set(file.path, frag);
   const leaf = app.workspace.getLeaf("tab");
   await leaf.openFile(file);
   if (!frag) return;
-  const view = leaf.view;
-  if (view && view.getViewType() === ANY_VIEW_TYPE) {
-    (view as AnyViewerFileView).applyFragment(frag);
+  // Not consumed by onLoadFile (the file was already open in this leaf, so
+  // Obsidian skipped the reload) → clear the entry and use the two-pass
+  // applyFragment fallback.
+  if (pendingFragments.has(file.path)) {
+    pendingFragments.delete(file.path);
+    const view = leaf.view;
+    if (view && view.getViewType() === ANY_VIEW_TYPE) {
+      (view as AnyViewerFileView).applyFragment(frag);
+    }
   }
 }
 

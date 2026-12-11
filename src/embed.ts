@@ -174,13 +174,13 @@ export async function renderFileInto(plugin: AnyViewerPlugin, host: HTMLElement,
 
   const loading = stage.createDiv({ cls: "any-viewer-loading", text: T.loading });
   stage.setAttribute("aria-busy", "true");
-  // Double-click anywhere on the embed content opens the file in a tab (locate
-  // mode) — except while an HTML embed is in source mode: there double-click is
-  // word selection for copying, and used to spawn a stray tab (v0.6.1).
-  stage.addEventListener("dblclick", () => {
-    if (stage.dataset.htmlSource === "1") return;
-    void openFileWithFragment(app, file, frag);
-  });
+  // Flicker fix (v0.8 user feedback): re-takeover after Obsidian rebuilds a
+  // note's sections (tab switch back, scrolling in windowed reading mode)
+  // re-runs every embed — the `empty()` + spinner phase flashes white on an
+  // otherwise finished note. A quiet skeleton (no text) reads as layout, not
+  // as a reload; the spinner stays for the FIRST render only.
+  const reTakeover = host.dataset.avRendered === "1";
+  if (reTakeover) loading.addClass("any-viewer-loading-quiet");
 
   try {
     const data = await app.vault.readBinary(file);
@@ -210,11 +210,17 @@ export async function renderFileInto(plugin: AnyViewerPlugin, host: HTMLElement,
     errStage.setAttribute("aria-busy", "false");
     const errBox = errStage.createDiv({ cls: "any-viewer-error", text: T.renderFailed(String((err as Error)?.message ?? err)) });
     errBox.appendChild(buildFileCard(plugin, file, { headerShown: opts.showHeader !== false }));
+    // Failure marker: the tab view suppresses the resume toast for files
+    // that never rendered.
+    host.dataset.avRenderFailed = "1";
     return;
   }
   // Keep the spinner through the queued wait and the parse itself.
   loading.remove();
   stage.setAttribute("aria-busy", "false");
+  // Mark the host as rendered: a later rebuild of this note (tab switch back,
+  // windowed reading re-entry) renders quietly instead of flashing a spinner.
+  host.dataset.avRendered = "1";
 }
 
 /** Short badge text for the embed header title ("第 3–10 页" / "Sheet2 · A1:D10"). */
@@ -421,6 +427,7 @@ export class EmbedRenderer {
       sheet: s.enableSheet,
       pptx: s.enablePptx,
       html: s.enableHtml,
+      iwork: s.enableIwork,
       card: s.enableFallbackCard,
     });
     if (!kind) {

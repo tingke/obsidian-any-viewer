@@ -14,6 +14,8 @@ export interface SheetRenderOpts {
   range?: CellRange;
   /** Fragment embeds scope to one region — hide the worksheet tab bar. */
   hideTabBar?: boolean;
+  /** Zebra banding opt-in (plugin setting tableStripe). */
+  zebra?: boolean;
   /** Which channel renders: a tab has nowhere else to go, so the truncation
    *  note must not tell the user to "open in a tab". */
   scope?: "embed" | "tab";
@@ -118,6 +120,8 @@ async function renderWithExcelJS(container: HTMLElement, data: ArrayBuffer, T: P
     container.createDiv({ cls: "any-viewer-empty", text: T.emptyWorkbook ?? "(empty workbook)" });
     return;
   }
+  // Zebra banding is opt-in — .av-zebra gates the stripe CSS for this render.
+  if (opts?.zebra) container.addClass("av-zebra");
 
   let activeIndex = 0;
   if (opts?.activeSheetName) {

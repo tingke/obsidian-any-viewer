@@ -4,6 +4,10 @@ import { t } from "./i18n";
 
 export type AttachmentLocation = "obsidian" | "current" | "custom";
 
+/** Format toggles that change which extensions the plugin claims — a change
+ *  re-syncs the registry immediately (see main.ts applyFormatToggles). */
+const FORMAT_REGISTRATION_KEYS = new Set(["enableDocx", "enableSheet", "enablePptx", "enableHtml", "enableIwork"]);
+
 export interface AnyViewerSettings {
   /** UI language: auto (follow Obsidian) / zh / en. */
   language: "auto" | "zh" | "en";
@@ -21,6 +25,11 @@ export interface AnyViewerSettings {
   enableSheet: boolean;
   enablePptx: boolean;
   enableHtml: boolean;
+  /** v0.8 G1: render .txt inline (off → Obsidian's bare editor / card). */
+  /** Apple iWork family (.pages/.key/.numbers) — one toggle, three renderers. */
+  enableIwork: boolean;
+  /** Zebra row banding for spreadsheet-like renders (.xlsx/.numbers). Default off. */
+  tableStripe: boolean;
   /** Show a file card for any other extension. */
   enableFallbackCard: boolean;
 
@@ -43,6 +52,8 @@ export const DEFAULT_SETTINGS: AnyViewerSettings = {
   enableSheet: true,
   enablePptx: true,
   enableHtml: true,
+  enableIwork: false,
+  tableStripe: false,
   enableFallbackCard: true,
   embedMaxHeight: 420,
   showEmbedHeader: true,
@@ -129,6 +140,7 @@ export class AnyViewerSettingTab extends PluginSettingTab {
           toggle("enableDocx", T.settingsEnableDocx, T.settingsFormatDesc),
           toggle("enableSheet", T.settingsEnableSheet, T.settingsFormatDesc),
           toggle("enablePptx", T.settingsEnablePptx, T.settingsFormatDesc),
+          toggle("enableIwork", T.settingsEnableIwork, `${T.settingsIworkDesc} ${T.settingsFormatDesc}`),
           toggle("enableHtml", T.settingsEnableHtml, `${T.settingsHtmlDesc} ${T.settingsFormatDesc}`),
           toggle("enableFallbackCard", T.settingsFallbackCard, T.settingsFallbackCardDesc),
         ],
@@ -145,6 +157,7 @@ export class AnyViewerSettingTab extends PluginSettingTab {
           },
           toggle("showEmbedHeader", T.settingsShowHeader, T.settingsShowHeaderDesc),
           toggle("htmlAllowScripts", T.settingsAllowScripts, T.settingsAllowScriptsDesc),
+          toggle("tableStripe", T.settingsTableStripe, T.settingsTableStripeDesc),
           {
             // text-only row (no control) pointing at the Style Settings panel
             name: T.settingsStyleSettingsHint,
@@ -173,6 +186,13 @@ export class AnyViewerSettingTab extends PluginSettingTab {
       store[key] = value;
     }
     void this.plugin.saveSettings();
+    void this.plugin.saveSettings();
+    // v0.8 实测反馈 #1: format toggles re-sync the extension registry
+    // immediately — no manual restart. Open tabs keep their view; new file
+    // opens follow the new setting.
+    if (FORMAT_REGISTRATION_KEYS.has(key)) {
+      this.plugin.applyFormatToggles();
+    }
     if (key === "language") {
       // Every label/desc/heading is computed from t(settings) inside
       // getSettingDefinitions(); Obsidian caches settingItems at addSettingTab
