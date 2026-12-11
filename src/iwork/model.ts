@@ -65,8 +65,8 @@ export interface Geometry {
 export type Drawable =
   | { k: "image"; entry: string | null; width?: number; height?: number; pdf?: boolean; geometry?: Geometry }
   | { k: "table"; name?: string; rows: CellModel[][]; colWidths?: (number | undefined)[]; geometry?: Geometry }
-  | { k: "textbox"; paras: ParaModel[]; fill?: string; css?: CssDecl[]; geometry?: Geometry }
-  | { k: "shape"; paras: ParaModel[]; fill?: string; css?: CssDecl[]; geometry?: Geometry }
+  | { k: "textbox"; paras: ParaModel[]; fill?: string; stroke?: string; css?: CssDecl[]; geometry?: Geometry }
+  | { k: "shape"; paras: ParaModel[]; fill?: string; stroke?: string; css?: CssDecl[]; geometry?: Geometry }
   | { k: "group"; children: Drawable[]; geometry?: Geometry }
   | { k: "skip" };
 
@@ -599,6 +599,7 @@ export function buildDrawable(pkg: IworkPackage, ref: number): Drawable {
     // level (fill).
     const styleRef = msg.n === "TSWP.ShapeInfoArchive" ? refField(msgField(msg, "super"), "style") : undefined;
     const fill = styleRef !== undefined ? resolveShapeFill(pkg, styleRef) : undefined;
+    const stroke = styleRef !== undefined ? resolveShapeStroke(pkg, styleRef) : undefined;
     const textCss: CssDecl[] = [];
     if (styleRef !== undefined) {
       const styleRec = deref(pkg, styleRef);
@@ -609,10 +610,13 @@ export function buildDrawable(pkg: IworkPackage, ref: number): Drawable {
       }
     }
     const geometry = drawableGeometry(pkg, msg);
-    if (!hasText && fill === undefined && textCss.length === 0) return { k: "skip" };
+    if (!hasText && fill === undefined && stroke === undefined && textCss.length === 0) return { k: "skip" };
+    // A text box's own frame is not drawn in Keynote: the visible outline
+    // belongs to a separate decorative shape behind the text. Keeping the
+    // resolved (usually theme-default) stroke here draws black boxes.
     return hasText
       ? { k: "textbox", paras, fill, css: textCss.length ? textCss : undefined, geometry }
-      : { k: "shape", paras: [], fill, css: textCss.length ? textCss : undefined, geometry };
+      : { k: "shape", paras: [], fill, stroke, css: textCss.length ? textCss : undefined, geometry };
   }
 
   if (msg.n === "TSD.GroupArchive") {
@@ -775,6 +779,39 @@ function resolveTextStyle(pkg: IworkPackage, msg: IworkMsg | null): CssDecl[] {
   if (align === 2) css.push({ p: "textAlign", v: "center" });
   if (align === 3) css.push({ p: "textAlign", v: "justify" });
   return css;
+}
+
+/** Shape stroke from its style chain. Keynote's default shape style carries a
+ *  black hairline; only the record with the highest override_count holds the
+ *  author's actual outline (or none at all), so read the topmost explicit
+ *  shape_properties and stop — never inherit the theme hairline. */
+function resolveShapeStroke(pkg: IworkPackage, styleRef: number): string | undefined {
+  let cur = deref(pkg, styleRef);
+  let best: IworkMsg | null = null;
+  let bestOverride = -1;
+  for (let depth = 0; cur && depth < 8; depth++) {
+    if (cur.n !== "TSWP.ShapeStyleArchive") break;
+    const tsd = msgField(cur, "super");
+    const props = msgField(tsd, "shape_properties");
+    if (props) {
+      const override = numField(cur, "override_count") ?? 0;
+      if (override > bestOverride) {
+        bestOverride = override;
+        best = props;
+      }
+    }
+    const tss = msgField(tsd, "super");
+    const parentRef = tss ? refField(tss, "parent") : undefined;
+    cur = parentRef !== undefined ? deref(pkg, parentRef) : null;
+  }
+  if (!best) return undefined;
+  // No explicit stroke in the authoring layer → the shape is unframed.
+  const stroke = msgField(best, "stroke");
+  if (!stroke) return undefined;
+  const color = colorToCss(msgField(stroke, "color"));
+  const width = numField(stroke, "width") ?? 0;
+  if (!color || width <= 0) return undefined;
+  return `${round2(width)}pt solid ${color}`;
 }
 
 /** Shape fill from its style chain: record(2025 TSWP) → super(TSD) →

@@ -648,6 +648,13 @@ function applyFillVisual(el: HTMLElement, fill: string | undefined, hasExplicitC
   if (alpha >= 0.5 && lum < 0.6 && !hasExplicitColor) el.setCssProps({ color: "rgb(255 255 255)" });
 }
 
+/** Shape outline: iWork shapes carry a stroke (color + width) that reads as a
+ *  CSS border. Without it, Keynote's pill outlines and card frames vanish. */
+function applyStrokeVisual(el: HTMLElement, stroke: string | undefined): void {
+  if (!stroke) return;
+  el.style.setProperty("border", stroke);
+}
+
 // ---------------------------------------------------------------------------
 // Keynote slides
 // ---------------------------------------------------------------------------
@@ -764,6 +771,7 @@ async function emitDrawableContent(box: HTMLElement, d: Drawable, pkg: IworkPack
     case "shape": {
       applyCss(box, scaleBasis ? scaleCss(d.css ?? [], scaleBasis) : d.css ?? []);
       applyFillVisual(box, d.fill, (d.css ?? []).some((x) => x.p === "color"));
+      applyStrokeVisual(box, d.stroke);
       if (d.paras.length) {
         const inner = box.createDiv({ cls: "av-shape-content" });
         await emitParas(inner, d.paras, pkg, strings, undefined, dark, scaleBasis);
