@@ -207,18 +207,19 @@ export async function renderIworkPages(stage: HTMLElement, data: ArrayBuffer, op
 
   for (const [pageIdx, pageItems] of pages.entries()) {
     const page = root.createDiv({ cls: "av-page" });
-    page.setCssProps({
-      paddingTop: `${Math.round(marginTop)}pt`,
-      paddingRight: `${Math.round(marginRight)}pt`,
-      paddingBottom: `${Math.round(marginBottom)}pt`,
-      paddingLeft: `${Math.round(marginLeft)}pt`,
-    });
+    // Page geometry is document data (per-file margins), not a static style —
+    // written through style.setProperty so it stays dynamic. Kebab-case only:
+    // setCssProps feeds style.setProperty and silently drops camelCase.
+    page.style.setProperty("padding-top", `${Math.round(marginTop)}pt`);
+    page.style.setProperty("padding-right", `${Math.round(marginRight)}pt`);
+    page.style.setProperty("padding-bottom", `${Math.round(marginBottom)}pt`);
+    page.style.setProperty("padding-left", `${Math.round(marginLeft)}pt`);
     for (const item of pageItems) {
       page.appendChild(item.el);
     }
     // Rewrite the moved subtree's inline pt values into cqw against the page
     // width — the layout scales proportionally with the display width.
-    rescaleTree(page, pageWidthPt);
+    rescaleTree(page, contentWidthPt);
 
     // Positioned (floating) objects — absolute boxes in page coordinates.
     const floats = floatsByPage.get(pageIdx);
@@ -237,7 +238,7 @@ export async function renderIworkPages(stage: HTMLElement, data: ArrayBuffer, op
         });
         await emitDrawable(holder, f.drawable, pkg, opts.strings, true);
       }
-      rescaleTree(page, pageWidthPt);
+      rescaleTree(page, contentWidthPt);
     }
 
     if (model.footerText) {
@@ -250,7 +251,9 @@ export async function renderIworkPages(stage: HTMLElement, data: ArrayBuffer, op
 /** Rewrite inline pt declarations to cqw across a subtree (pages scaling). */
 function rescaleTree(root: HTMLElement, basisPt: number): void {
   const q = (root as unknown as { querySelectorAll?: (s: string) => HTMLElement[] }).querySelectorAll;
-  const els: HTMLElement[] = [root];
+  // The root is the page frame itself: its padding/size are page geometry and
+  // must stay in pt. Only the CONTENT subtree is rescaled.
+  const els: HTMLElement[] = [];
   if (typeof q === "function") els.push(...q.call(root, "*"));
   for (const el of els) {
     const style = el.style;
