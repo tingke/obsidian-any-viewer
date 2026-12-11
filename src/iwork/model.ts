@@ -1072,9 +1072,19 @@ function formatDuration(totalSeconds: number): string {
   return parts.join(" ");
 }
 
+/** Numbers renders plain numbers with a thousands separator (2,000 / 50,000)
+ *  and keeps a bounded number of decimals. The file's per-cell format record
+ *  is not reachable from the parsed tables, so this is the app's default
+ *  General presentation rather than a per-cell format. */
 function formatNumber(v: number): string {
-  if (Number.isInteger(v)) return String(v);
-  return String(Math.round(v * 1e6) / 1e6);
+  if (!Number.isFinite(v)) return String(v);
+  const rounded = Math.round(v * 1e6) / 1e6;
+  const negative = rounded < 0;
+  const abs = Math.abs(rounded);
+  const [intPart, fracPart] = String(abs).split(".");
+  const grouped = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  const body = fracPart ? `${grouped}.${fracPart}` : grouped;
+  return negative ? `-${body}` : body;
 }
 
 /** Legacy (storage version 4) packed cell record — pre-BNC files only. */
