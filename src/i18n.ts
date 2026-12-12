@@ -29,6 +29,8 @@ type Dict = {
   truncated: (rows: number, cols: number) => string;
   truncatedTab: (rows: number, cols: number) => string;
   /** v0.8 G1: txt size-cap notes (embed/tab wording). */
+  textTruncated: (chars: number) => string;
+  textTruncatedTab: (chars: number) => string;
   cardTooltip: (path: string) => string;
   cardClickHint: string;
   cardOpenLabel: string;
@@ -56,6 +58,14 @@ type Dict = {
   fragmentElementBadge: (id: string) => string;
   fragmentHeadingBadge: (text: string) => string;
   /** v0.8 G2: txt line-range badge ("行 5:20"). */
+  fragmentLinesBadge: (a: number, b: number) => string;
+  // v0.8 D/E: docx → Markdown conversion + summary note
+  copyAsMarkdown: string;
+  noticeMdUnsupportedPlatform: string;
+  mdWorking: (name: string) => string;
+  mdCopied: (name: string) => string;
+  mdExported: (name: string) => string;
+  mdFailed: (msg: string) => string;
   // tab view outline (v0.6 M1) and in-document search (v0.6 M2)
   outlineTitle: string;
   searchPlaceholder: string;
@@ -92,6 +102,8 @@ type Dict = {
   settingsEnablePptx: string;
   settingsEnableHtml: string;
   settingsHtmlDesc: string;
+  settingsEnableText: string;
+  settingsTextDesc: string;
   settingsEnableIwork: string;
   settingsIworkDesc: string;
   settingsFallbackCard: string;
@@ -132,6 +144,8 @@ const zh: Dict = {
   emptySheet: "（该工作表为空）",
   truncated: (rows, cols) => `表格过大，已截断显示前 ${rows} 行 × ${cols} 列（在标签页中打开可查看完整数据）`,
   truncatedTab: (rows, cols) => `表格过大，仅渲染前 ${rows} 行 × ${cols} 列`,
+  textTruncated: (chars) => `文本过大，已截断显示前 ${chars} 字符（点击标题在标签页中打开可查看完整内容）`,
+  textTruncatedTab: (chars) => `文本过大，仅渲染前 ${chars} 字符`,
   cardTooltip: (path) => `${path}\n单击：用系统应用打开 · Shift+单击：在文件管理器中显示`,
   cardClickHint: "用系统应用打开",
   cardOpenLabel: "用系统应用打开",
@@ -154,6 +168,13 @@ const zh: Dict = {
   fragmentRowsBadge: (a, b) => `第 ${a}–${b} 行`,
   fragmentElementBadge: (id) => `定位 #${id}`,
   fragmentHeadingBadge: (text) => `标题 ${text}`,
+  fragmentLinesBadge: (a, b) => (a === b ? `行 ${a}` : `行 ${a}–${b}`),
+  copyAsMarkdown: "复制为 Markdown",
+  noticeMdUnsupportedPlatform: "Any Viewer：docx 转 Markdown 需要桌面端（转换库走独立惰性模块，移动端暂不支持）",
+  mdWorking: (name) => `Any Viewer：正在转换 ${name}…`,
+  mdCopied: (name) => `Any Viewer：${name} 已复制为 Markdown`,
+  mdExported: (name) => `Any Viewer：已导出 ${name}`,
+  mdFailed: (msg) => `Any Viewer：转换失败 - ${msg}`,
   outlineTitle: "大纲",
   searchPlaceholder: "查找…",
   searchToggle: "搜索",
@@ -186,6 +207,8 @@ const zh: Dict = {
   settingsEnablePptx: "演示文稿（.pptx）",
   settingsEnableHtml: "网页文件（.html / .htm）",
   settingsHtmlDesc: "以沙箱 iframe 方式在笔记内渲染。",
+  settingsEnableText: "纯文本（.txt）",
+  settingsTextDesc: "等宽字体渲染，GBK 编码自动兜底，支持 #5:20 行区间片段。",
   settingsEnableIwork: "Apple iWork（.pages / .key / .keynote / .numbers）",
   settingsIworkDesc: "纯前端解析渲染：Pages 正文 / Keynote 幻灯片（支持 #page=N~M）/ Numbers 表格。默认关闭，避免与其他 iWork 插件抢占扩展名。",
   settingsFallbackCard: "未知类型文件卡片",
@@ -226,6 +249,8 @@ const en: Dict = {
   emptySheet: "(empty sheet)",
   truncated: (rows, cols) => `Sheet too large — showing first ${rows} rows × ${cols} columns (open in a tab to see everything)`,
   truncatedTab: (rows, cols) => `Sheet too large — rendering first ${rows} rows × ${cols} columns`,
+  textTruncated: (chars) => `Text too large — showing the first ${chars} characters (click the title to open in a tab)`,
+  textTruncatedTab: (chars) => `Text too large — rendering the first ${chars} characters`,
   cardTooltip: (path) => `${path}\nClick: open with the system app · Shift+Click: reveal in file manager`,
   cardClickHint: "Open with system app",
   cardOpenLabel: "Open with system app",
@@ -248,6 +273,13 @@ const en: Dict = {
   fragmentRowsBadge: (a, b) => `Rows ${a}–${b}`,
   fragmentElementBadge: (id) => `Anchor #${id}`,
   fragmentHeadingBadge: (text) => `Heading ${text}`,
+  fragmentLinesBadge: (a, b) => (a === b ? `Line ${a}` : `Lines ${a}–${b}`),
+  copyAsMarkdown: "Copy as Markdown",
+  noticeMdUnsupportedPlatform: "Any Viewer: docx → Markdown needs the desktop app (the conversion libs ship as a lazy chunk; mobile is not supported yet)",
+  mdWorking: (name) => `Any Viewer: converting ${name}…`,
+  mdCopied: (name) => `Any Viewer: ${name} copied as Markdown`,
+  mdExported: (name) => `Any Viewer: exported ${name}`,
+  mdFailed: (msg) => `Any Viewer: conversion failed - ${msg}`,
   outlineTitle: "Outline",
   searchPlaceholder: "Find…",
   searchToggle: "Search",
@@ -280,6 +312,8 @@ const en: Dict = {
   settingsEnablePptx: "Presentations (.pptx)",
   settingsEnableHtml: "Web pages (.html / .htm / .shtml / .xht / .xhtml)",
   settingsHtmlDesc: "Rendered inline in a sandboxed iframe.",
+  settingsEnableText: "Plain text (.txt)",
+  settingsTextDesc: "Monospace rendering with GBK fallback and #5:20 line-range fragments.",
   settingsEnableIwork: "Apple iWork (.pages / .key / .keynote / .numbers)",
   settingsIworkDesc: "Pure-frontend parsing: Pages body text / Keynote slides (#page=N~M) / Numbers tables. Off by default to avoid claiming extensions from other iWork plugins.",
   settingsFallbackCard: "File card for unknown types",

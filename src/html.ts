@@ -1,4 +1,5 @@
 import { getIcon, requestUrl, TFile } from "obsidian";
+import type { App } from "obsidian";
 import type AnyViewerPlugin from "./main";
 import type { Dict } from "./i18n";
 
@@ -39,6 +40,38 @@ export function createVaultAssetReader(plugin: AnyViewerPlugin, htmlPath: string
 }
 
 /**
+ * F2 color-scheme environment broadcast. This is ENVIRONMENT HINTING, never
+ * content rewriting: `color-scheme` only tells the browser which palette the
+ * document lives in, so the page's OWN `@media (prefers-color-scheme: ...)`
+ * rules decide. Pages with hardcoded colors render identically — the choice
+ * stays with the author. The property inherits across the sandbox boundary,
+ * so setting it on the iframe element is enough; no DOM access needed.
+ * Deliberately NOT for docx/sheet/pptx — their colors are file content.
+ */
+const schemeFrames = new Set<HTMLIFrameElement>();
+
+/** The Obsidian base appearance ("light"/"dark"), following Appearance settings. */
+export function currentColorScheme(app: App): "light" | "dark" {
+  try {
+    return app.isDarkMode() ? "dark" : "light";
+  } catch {
+    return "light";
+  }
+}
+
+/** Re-apply the current scheme to every live frame (on Obsidian `css-change`). */
+export function syncHtmlColorSchemes(app: App): void {
+  const scheme = currentColorScheme(app);
+  for (const frame of Array.from(schemeFrames)) {
+    if (!frame.isConnected) {
+      schemeFrames.delete(frame);
+      continue;
+    }
+    frame.setCssProps({ "--av-html-color-scheme": scheme });
+  }
+}
+
+/**
  * Renders an HTML file inside a sandboxed iframe built with `srcdoc`.
  *
  * A plain `src` iframe is blocked by Obsidian's preview CSP (`frame-src 'none'`),
@@ -56,7 +89,7 @@ export function createVaultAssetReader(plugin: AnyViewerPlugin, htmlPath: string
 export async function renderHtmlFrame(
   container: HTMLElement,
   data: ArrayBuffer,
-  opts: { allowScripts: boolean; height?: number; width?: number; maxHeight?: number; resourceUrl?: string; scrollToId?: string; extractElement?: string; readVaultAsset?: (rel: string) => Promise<string | null> }
+  opts: { allowScripts: boolean; height?: number; width?: number; maxHeight?: number; resourceUrl?: string; scrollToId?: string; extractElement?: string; colorScheme?: "light" | "dark"; readVaultAsset?: (rel: string) => Promise<string | null> }
 ): Promise<void> {
   const text = new TextDecoder().decode(data);
   const parsed = new DOMParser().parseFromString(text, "text/html");
@@ -152,6 +185,14 @@ export async function renderHtmlFrame(
   });
   frame.setAttribute("sandbox", sandbox.join(" "));
   if (opts.width) frame.style.width = `${opts.width}px`;
+  // F2: environment hint — set BEFORE srcdoc so the first paint already uses
+  // the right palette. The custom property feeds `color-scheme` in styles.css
+  // (setCssProps key must be a CSS variable per the official lint rule; the
+  // var indirection keeps the mechanism themable too).
+  if (opts.colorScheme) {
+    frame.setCssProps({ "--av-html-color-scheme": opts.colorScheme });
+    schemeFrames.add(frame);
+  }
 
   // Fixed fallback until the first size report arrives — and permanently when
   // scripts are off (no reporter exists to ask).
@@ -208,6 +249,7 @@ export async function renderHtmlFrame(
     if (!container.isConnected || !frame.isConnected) {
       window.removeEventListener("message", onMessage);
       window.clearInterval(reaper);
+      schemeFrames.delete(frame);
     }
   }, 10_000);
 
@@ -297,7 +339,7 @@ export async function toggleHtmlView(
   file: TFile,
   btn: HTMLButtonElement,
   T: Dict,
-  opts: { allowScripts?: boolean; heightHint?: number; maxHeight?: number; extractElement?: string }
+  opts: { allowScripts?: boolean; heightHint?: number; maxHeight?: number; extractElement?: string; colorScheme?: "light" | "dark" }
 ): Promise<void> {
   const toSource = stage.dataset.htmlSource !== "1";
   stage.dataset.htmlSource = toSource ? "1" : "0";
@@ -317,6 +359,7 @@ export async function toggleHtmlView(
       maxHeight: opts.maxHeight,
       resourceUrl: plugin.app.vault.getResourcePath(file),
       extractElement: opts.extractElement,
+      colorScheme: opts.colorScheme,
       readVaultAsset: createVaultAssetReader(plugin, file.path),
     });
   }

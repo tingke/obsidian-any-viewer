@@ -1236,7 +1236,7 @@ export function collectReachableIds(pkg: IworkPackage, rootId: number, out: numb
     const rd = new WireReader(rec.raw, rec.raw.length);
     while (!rd.done) {
       const tag = rd.uvarint();
-      const no = Math.floor(tag / 8), wt = tag % 8;
+      const wt = tag % 8;
       if (wt !== 2) {
         rd.skip(wt);
         continue;
@@ -1273,7 +1273,7 @@ function walkRefsTolerant(buf: Uint8Array, start: number, end: number, visit: (i
   while (!rd.done) {
     let tag: number;
     try { tag = rd.uvarint(); } catch { return; }
-    const no = Math.floor(tag / 8), wt = tag % 8;
+    const wt = tag % 8;
     try {
       if (wt === 2) {
         const b = rd.bytes();

@@ -26,6 +26,8 @@ export interface AnyViewerSettings {
   enablePptx: boolean;
   enableHtml: boolean;
   /** v0.8 G1: render .txt inline (off → Obsidian's bare editor / card). */
+  /** v0.8 G1: render .txt inline (off → Obsidian's bare editor / card). */
+  enableText: boolean;
   /** Apple iWork family (.pages/.key/.numbers) — one toggle, three renderers. */
   enableIwork: boolean;
   /** Zebra row banding for spreadsheet-like renders (.xlsx/.numbers). Default off. */
@@ -52,6 +54,7 @@ export const DEFAULT_SETTINGS: AnyViewerSettings = {
   enableSheet: true,
   enablePptx: true,
   enableHtml: true,
+  enableText: true,
   enableIwork: false,
   tableStripe: false,
   enableFallbackCard: true,
@@ -142,6 +145,7 @@ export class AnyViewerSettingTab extends PluginSettingTab {
           toggle("enablePptx", T.settingsEnablePptx, T.settingsFormatDesc),
           toggle("enableIwork", T.settingsEnableIwork, `${T.settingsIworkDesc} ${T.settingsFormatDesc}`),
           toggle("enableHtml", T.settingsEnableHtml, `${T.settingsHtmlDesc} ${T.settingsFormatDesc}`),
+          toggle("enableText", T.settingsEnableText, `${T.settingsTextDesc} ${T.settingsFormatDesc}`),
           toggle("enableFallbackCard", T.settingsFallbackCard, T.settingsFallbackCardDesc),
         ],
       },

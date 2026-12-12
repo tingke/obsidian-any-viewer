@@ -12,6 +12,7 @@ export default defineConfig(
 		'main.js',
 		'exceljs.js',
 		'pptx.js',
+		'docx-md.js',
 		'promo/archive/**',
 		'package.json',
 		'package-lock.json',

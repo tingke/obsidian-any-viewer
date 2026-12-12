@@ -4,26 +4,28 @@ import type { AnyViewerSettings } from "./settings";
 import { buildFileCard } from "./card";
 import { buildDocxOutline, findDocxHeading, renderDocx, type DocxOutlineEntry } from "./docx";
 import type { PageRange, ParsedFragment } from "./fragment";
-import { renderHtmlFrame, renderHtmlSource, createVaultAssetReader } from "./html";
+import { renderHtmlFrame, renderHtmlSource, createVaultAssetReader, currentColorScheme } from "./html";
 import type { ReadingPosition } from "./positions";
 import { renderPptx } from "./pptx";
 import { renderSheet, type SheetRenderOpts } from "./sheet";
 import { renderIworkKeynote, renderIworkNumbers, renderIworkPages, locateIworkKeynote, type IworkStrings } from "./iwork";
-import { DOCX_EXTS, HTML_EXTS, IWORK_EXTS, KEY_EXTS, NUMBERS_EXTS, PAGES_EXTS, PPTX_EXTS, SHEET_EXTS, pluginAbsolutePath } from "./util";
+import { findTextLine, renderText } from "./text";
+import { DOCX_EXTS, HTML_EXTS, IWORK_EXTS, KEY_EXTS, NUMBERS_EXTS, PAGES_EXTS, PPTX_EXTS, SHEET_EXTS, TEXT_EXTS, pluginAbsolutePath } from "./util";
 import { t } from "./i18n";
 
-export type RenderKind = "docx" | "sheet" | "pptx" | "html" | "pages" | "keynote" | "numbers" | "card";
+export type RenderKind = "docx" | "sheet" | "pptx" | "html" | "text" | "pages" | "keynote" | "numbers" | "card";
 
 /** Map a lowercase extension to the renderer kind; disabled formats are skipped entirely
  *  (leaving them to Obsidian or other plugins), unknown types fall back to the card. */
 export function kindForExt(
   ext: string,
-  opts: { docx: boolean; sheet: boolean; pptx: boolean; html: boolean; iwork: boolean; card: boolean }
+  opts: { docx: boolean; sheet: boolean; pptx: boolean; html: boolean; text: boolean; iwork: boolean; card: boolean }
 ): RenderKind | null {
   if (DOCX_EXTS.includes(ext)) return opts.docx ? "docx" : null;
   if (SHEET_EXTS.includes(ext)) return opts.sheet ? "sheet" : null;
   if (PPTX_EXTS.includes(ext)) return opts.pptx ? "pptx" : null;
   if (HTML_EXTS.includes(ext)) return opts.html ? "html" : null;
+  if (TEXT_EXTS.includes(ext)) return opts.text ? "text" : null;
   if (IWORK_EXTS.includes(ext)) {
     if (!opts.iwork) return null;
     if (PAGES_EXTS.includes(ext)) return "pages";
@@ -90,6 +92,12 @@ export abstract class FileRenderer {
   readonly selfScrolling: boolean = false;
   /** Read the file bytes before render; card renderers draw without them. */
   readonly needsBinary: boolean = true;
+  /**
+   * Double-click on embed content opens the tab view. Text-like kinds (txt)
+   * opt OUT: double-click is word-selection there, same rationale as the
+   * html source-mode exemption in embed.ts.
+   */
+  readonly dblclickOpensTab: boolean = true;
 
   abstract render(ctx: RenderContext): Promise<void>;
 
@@ -280,6 +288,7 @@ export class HtmlRenderer extends FileRenderer {
       scrollToId,
       extractElement,
       // F2: environment hint for the page's own prefers-color-scheme rules
+      colorScheme: currentColorScheme(ctx.plugin.app),
       // R4: sibling assets (style.css etc.) resolve through the vault first
       readVaultAsset: createVaultAssetReader(ctx.plugin, ctx.file.path),
     });
@@ -290,6 +299,31 @@ export class HtmlRenderer extends FileRenderer {
     return null;
   }
 }
+
+export class TextRenderer extends FileRenderer {
+  readonly kind = "text" as const;
+  // text: double-click selects words (reading/copying), never opens a tab
+  readonly dblclickOpensTab = false;
+
+  async render(ctx: RenderContext): Promise<void> {
+    await renderText(ctx.stage, ctx.data, {
+      // Two fragment semantics (AGENTS §6): embed `#5:20` CLIPS to the lines;
+      // tab locate renders the FULL file, then jumps to the first line.
+      lines: !ctx.opts.locate && ctx.frag?.type === "lines" ? { start: ctx.frag.start, end: ctx.frag.end } : undefined,
+      scope: ctx.opts.locate ? "tab" : "embed",
+      maxHeight: ctx.opts.maxHeight,
+      T: t(ctx.plugin.settings),
+    });
+  }
+
+  locate(ctx: RenderContext): void {
+    const frag = ctx.opts.locate;
+    if (frag?.type === "lines") {
+      findTextLine(ctx.stage, frag.start)?.scrollIntoView({ block: "start" });
+    }
+  }
+}
+
 
 export class CardRenderer extends FileRenderer {
   readonly kind = "card" as const;
@@ -418,6 +452,7 @@ const REGISTRY: Record<RenderKind, FileRenderer> = {
   sheet: new SheetRenderer(),
   pptx: new PptxRenderer(),
   html: new HtmlRenderer(),
+  text: new TextRenderer(),
   pages: new IworkPagesRenderer(),
   keynote: new IworkKeynoteRenderer(),
   numbers: new IworkNumbersRenderer(),
