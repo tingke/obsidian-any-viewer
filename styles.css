@@ -1588,6 +1588,25 @@ body.av-custom-file-colors :is(.any-viewer-embed, .any-viewer-view) {
 }
 
 .av-textbox:empty,
+.av-group {
+  position: relative;
+}
+
+.av-group-child {
+  position: absolute;
+  box-sizing: border-box;
+}
+
+/* auto-sized group label (pill caption / icon label): no authored width, so it
+   sizes to its text and centres on the anchor */
+.av-group-child-auto {
+  width: auto;
+  display: flex;
+  justify-content: center;
+  white-space: nowrap;
+  translate: -50% 0;
+}
+
 .av-group:empty {
   display: none;
 }

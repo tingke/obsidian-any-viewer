@@ -410,6 +410,11 @@ async function emitParas(
   for (const [paraIndex, para] of paras.entries()) {
     const el = parent.createEl(para.tag);
     applyCss(el, scaleBasis ? scaleCss(para.css, scaleBasis) : para.css);
+    // Keynote authors colours per paragraph. The text box frame also carries a
+    // base colour, and inherited colour would beat an also-inherited one — so
+    // the paragraph's own colour is written on the paragraph element itself.
+    const paraColor = para.css.find((d) => d.p === "color");
+    if (paraColor) el.setCssProps({ color: paraColor.v });
     const inlineBlocks: Drawable[] = [];
     for (const run of para.runs) {
       if (run.k === "text") {
@@ -423,7 +428,14 @@ async function emitParas(
           target = el.createSpan();
         }
         applyCss(target, scaleBasis ? scaleCss(run.css ?? [], scaleBasis) : run.css ?? []);
-        if (dark && !run.css?.some((d) => d.p === "color")) {
+        // Documented colour wins. It may sit on the RUN or on the PARAGRAPH
+        // style (Keynote authors a whole text box's colours per paragraph —
+        // the cover subtitle is cyan at para level, and checking only the run
+        // made the dark-background fallback overwrite it with white).
+        const hasColor =
+          run.css?.some((d) => d.p === "color") === true ||
+          para.css.some((d) => d.p === "color");
+        if (dark && !hasColor) {
           target.setCssProps({ color: "rgb(255 255 255 / 0.92)" });
         }
         target.appendText(run.text);
@@ -805,11 +817,39 @@ async function emitDrawableContent(box: HTMLElement, d: Drawable, pkg: IworkPack
       }
       return;
     }
-    case "group":
+    case "group": {
+      // Group children store coordinates relative to the group frame, so each
+      // child needs its own positioned box — flowing them stacks everything
+      // in the group's top-left corner.
+      const gw = d.geometry?.w ?? 0;
+      const gh = d.geometry?.h ?? 0;
       for (const child of d.children) {
-        await emitDrawableContent(box, child, pkg, strings, dark, scaleBasis);
+        const cg = child.k === "skip" ? undefined : child.geometry;
+        if (!cg || gw <= 0 || gh <= 0) {
+          await emitDrawableContent(box, child, pkg, strings, dark, scaleBasis);
+          continue;
+        }
+        const slot = box.createDiv({ cls: "av-group-child" });
+        // Group-local percentages of the group frame. A child with w/h = 0 is
+        // an auto-sized text run pinned at its anchor: give it the remaining
+        // width so the label lays out on one line instead of a 0-wide column.
+        // A child with no authored width is an auto-sized label (pill captions,
+        // icon labels): let it size to its text and centre it on the anchor
+        // horizontally, otherwise it wraps into a narrow column.
+        const autoSized = !(cg.w > 0);
+        const wPct = autoSized ? 0 : (cg.w / gw) * 100;
+        const hPct = cg.h > 0 ? (cg.h / gh) * 100 : 100;
+        slot.setCssProps({
+          left: `${round2((cg.x / gw) * 100)}%`,
+          top: `${round2((cg.y / gh) * 100)}%`,
+          width: autoSized ? "auto" : `${round2(wPct)}%`,
+          height: `${round2(hPct)}%`,
+        });
+        if (autoSized) slot.addClass("av-group-child-auto");
+        await emitDrawableContent(slot, child, pkg, strings, dark, scaleBasis);
       }
       return;
+    }
     case "skip":
       return;
   }
