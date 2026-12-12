@@ -1,9 +1,8 @@
 /**
- * docx → Markdown user entry points (v0.8 D/E):
+ * docx → Markdown user entry points (v0.8 D):
  *  - 「复制为 Markdown」: clipboard copy, inline base64 images (no fs).
  *  - 「导出为 Markdown」: write <name>.md next to the docx, images land as
  *    files beside it (`<stem>-image-N.ext`, collision-safe via chooseFilePath).
- *  - 「生成摘要笔记」: frontmatter + deep-link outline + raw text (E).
  *
  * Conversion runs through the lazy docx-md chunk (desktop only — mobile has
  * no require; recorded as a documented limitation, see v0.8 实施记录).

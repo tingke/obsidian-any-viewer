@@ -49,7 +49,7 @@ export default class AnyViewerPlugin extends Plugin {
       },
     });
 
-    // v0.8 D/E: docx → Markdown (副线功能补齐). Commands are active only when
+    // v0.8 D: docx → Markdown (副线功能补齐). Commands are active only when
     // the active file IS a docx (checkCallback); conversions run through the
     // lazy chunk and degrade to a notice on mobile.
     const docxCommand = (id: string, name: string, run: (file: TFile) => Promise<void>) =>

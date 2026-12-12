@@ -59,7 +59,7 @@ type Dict = {
   fragmentHeadingBadge: (text: string) => string;
   /** v0.8 G2: txt line-range badge ("行 5:20"). */
   fragmentLinesBadge: (a: number, b: number) => string;
-  // v0.8 D/E: docx → Markdown conversion + summary note
+  // v0.8 D: docx → Markdown conversion
   copyAsMarkdown: string;
   noticeMdUnsupportedPlatform: string;
   mdWorking: (name: string) => string;

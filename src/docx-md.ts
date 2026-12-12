@@ -35,24 +35,12 @@ export interface DocxImage {
 
 export interface DocxToMarkdownResult {
   markdown: string;
-  /** The intermediate HTML (heading extraction for the summary note). */
+  /** The intermediate HTML mammoth produced (kept for callers that need it). */
   html: string;
   /** Populated only in "files" mode. */
   images: DocxImage[];
   /** mammoth warnings (style maps that didn't resolve etc.) — surfaced in notices. */
   warnings: string[];
-}
-
-/** Headings found in the converted HTML — the 摘要笔记 (v0.8 E) outline. */
-export interface DocxHeading {
-  level: number;
-  text: string;
-}
-
-export interface DocxOutlineResult extends DocxToMarkdownResult {
-  headings: DocxHeading[];
-  /** Full plain text (extractRawText) — the summary body. */
-  rawText: string;
 }
 
 function extForContentType(contentType: string): string {
@@ -120,20 +108,6 @@ function tidyMarkdown(md: string): string {
   return md.replace(/\n{3,}/g, "\n\n").trim() + "\n";
 }
 
-/** Extract headings (h1–h6, in document order) from converted HTML. */
-export function headingsFromHtml(html: string): DocxHeading[] {
-  // DOMParser (not innerHTML): the HTML comes from mammoth's conversion of
-  // the user's own docx, but parseFromString never executes or attaches it.
-  const parsed = new DOMParser().parseFromString(html, "text/html");
-  const out: DocxHeading[] = [];
-  parsed.body.querySelectorAll("h1, h2, h3, h4, h5, h6").forEach((h) => {
-    const text = (h.textContent ?? "").trim();
-    if (!text) return;
-    out.push({ level: parseInt(h.tagName.slice(1), 10), text });
-  });
-  return out;
-}
-
 /**
  * Core conversion. `mode: "files"` swaps image srcs for placeholders and
  * collects the bytes; the caller lands them next to the exported note.
@@ -172,10 +146,3 @@ export async function convertDocxBuffer(libs: DocxMdLibs, data: ArrayBuffer, mod
   };
 }
 
-/** Summary-note bundle (v0.8 E): markdown + outline headings + raw text. */
-export async function convertDocxWithOutline(libs: DocxMdLibs, data: ArrayBuffer, mode: "inline" | "files"): Promise<DocxOutlineResult> {
-  const base = await convertDocxBuffer(libs, data, mode);
-  const raw = await libs.mammoth.extractRawText({ arrayBuffer: data });
-  const rawText = (raw.value ?? "").trim();
-  return { ...base, headings: headingsFromHtml(base.html), rawText };
-}
