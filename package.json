@@ -7,7 +7,7 @@
     "dev": "node esbuild.config.mjs",
     "build": "tsc -noEmit -skipLibCheck && node esbuild.config.mjs production",
     "deploy": "npm run build && node scripts/deploy.cjs",
-    "test": "node scripts/fragment.test.mjs && node scripts/iwork.test.mjs && node scripts/style-settings.test.mjs",
+    "test": "node scripts/fragment.test.mjs && node scripts/iwork.test.mjs && node scripts/links.test.mjs && node scripts/decode.test.mjs && node scripts/style-settings.test.mjs",
     "typecheck": "tsc -noEmit -skipLibCheck",
     "lint": "eslint .",
     "lint:obsidian": "node scripts/lint-obsidian.mjs",

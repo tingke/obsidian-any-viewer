@@ -6,6 +6,7 @@ import type { ParsedFragment } from "./fragment";
 import type { ReadingPosition } from "./positions";
 import { getRenderer, kindForExt, RenderKind } from "./renderers";
 import { createSearchBar, type SearchBarController } from "./search";
+import { copyDocxAsMarkdown } from "./docx-md-actions";
 import { ANY_VIEW_TYPE, openFileExternally, takePendingFragment } from "./util";
 
 // View type id lives in util.ts (shared with openFileWithFragment there);
@@ -33,6 +34,8 @@ export class AnyViewerFileView extends FileView {
   /** Pane action-bar buttons whose tooltips follow the selected UI language. */
   private actSystemApp?: HTMLElement;
   private actReload?: HTMLElement;
+  /** Pane action-bar copy-as-Markdown toggle (docx only, v0.8 D). */
+  private actCopyMd?: HTMLElement;
   /** Pane action-bar search toggle (visible entry point — the command has no default hotkey). */
   private searchAction?: HTMLElement;
   /** Tears down listeners bound to the previous render's stage — the stage is
@@ -54,6 +57,11 @@ export class AnyViewerFileView extends FileView {
     });
     this.actReload = this.addAction("refresh-cw", t(this.plugin.settings).reload, () => {
       if (this.file) void this.render(this.file);
+    });
+    // v0.8 D: docx tabs get a copy-as-Markdown action (clipboard, inline
+    // images). Hidden for every other kind — re-synced in render().
+    this.actCopyMd = this.addAction("copy", t(this.plugin.settings).copyAsMarkdown, () => {
+      if (this.file && this.file.extension.toLowerCase() === "docx") void copyDocxAsMarkdown(this.plugin, this.file);
     });
 
     // Mod/Cmd+F opens, Esc closes the in-document search bar. Mod+F lives on
@@ -140,10 +148,13 @@ export class AnyViewerFileView extends FileView {
         sheet: s.enableSheet,
         pptx: s.enablePptx,
         html: s.enableHtml,
+        text: s.enableText,
         iwork: s.enableIwork,
         card: s.enableFallbackCard,
       }) ?? "card";
     // copy-as-Markdown action exists once per pane; visible for docx only
+    this.actCopyMd?.setAttribute("aria-label", paneT.copyAsMarkdown);
+    this.actCopyMd?.toggleClass("any-viewer-hidden", ext !== "docx");
 
     // Close before emptying: a pending debounce would re-highlight the fresh
     // stage with a stale query. Same-file re-renders carry query/open state.
@@ -166,7 +177,7 @@ export class AnyViewerFileView extends FileView {
     // In-document search (v0.6 M2): tabs of docx/sheet/pptx/txt/iwork — html
     // text lives inside its iframe and card kinds have nothing to search.
     const searchSupported =
-      kind === "docx" || kind === "sheet" || kind === "pptx" ||
+      kind === "docx" || kind === "sheet" || kind === "pptx" || kind === "text" ||
       kind === "pages" || kind === "keynote" || kind === "numbers";
     this.search = searchSupported
       ? createSearchBar(() => this.contentEl.querySelector<HTMLElement>(".any-viewer-stage"), t(this.plugin.settings))

@@ -9,7 +9,9 @@ export const DOCX_EXTS = ["docx"];
 export const SHEET_EXTS = ["xlsx", "xls", "csv", "tsv"];
 export const PPTX_EXTS = ["pptx"];
 /** v0.8 F1: real-world HTML variants (.shtml SSI pages, .xht/.xhtml XML serialization). */
-export const HTML_EXTS = ["html", "htm"];
+export const HTML_EXTS = ["html", "htm", "shtml", "xht", "xhtml"];
+/** v0.8 G1: plain text (one renderer, two channels). */
+export const TEXT_EXTS = ["txt"];
 /** Apple iWork: one family toggle, three apps/exts (Pages/Keynote/Numbers). */
 export const PAGES_EXTS = ["pages"];
 export const KEY_EXTS = ["key", "keynote"];
@@ -22,6 +24,7 @@ export const VIEWABLE_EXTS = [
   ...SHEET_EXTS,
   ...PPTX_EXTS,
   ...HTML_EXTS,
+  ...TEXT_EXTS,
   ...IWORK_EXTS,
 ];
 
@@ -103,7 +106,7 @@ const EXT_ICONS: Record<string, string> = {
   xlsx: "file-spreadsheet", xls: "file-spreadsheet", csv: "file-spreadsheet", tsv: "file-spreadsheet",
   pptx: "presentation", ppt: "presentation",
   pages: "file-text", key: "presentation", keynote: "presentation", numbers: "file-spreadsheet",
-  html: "file-code", htm: "file-code",
+  html: "file-code", htm: "file-code", shtml: "file-code", xht: "file-code", xhtml: "file-code",
   xml: "file-code", js: "file-code", ts: "file-code", py: "file-code", css: "file-code",
   zip: "file-archive", rar: "file-archive", "7z": "file-archive", tar: "file-archive", gz: "file-archive", bz2: "file-archive",
   exe: "package", msi: "package", dmg: "package", pkg: "package", apk: "package", app: "package", iso: "disc",

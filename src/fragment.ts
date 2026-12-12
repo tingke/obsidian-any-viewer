@@ -14,7 +14,10 @@ import type { RenderKind } from "./renderers";
  *   numbers       `SheetName!5:20` — split at the LAST `!` so names may
  *                 contain spaces/unicode (numbers = Apple spreadsheet,
  *                 same mental model and grammar as xlsx),
- *   html        : any text = element id to scroll into view.
+ *   html        : any text = element id to scroll into view,
+ *   text        : `5:20` — inclusive 1-based line range (v0.8 G2; swapped
+ *                 ends normalize; bare numbers NOT accepted — reserved for
+ *                 the page mental model).
  *
  * Anything unparsed → null → callers render the whole file (silent fallback).
  */
@@ -38,7 +41,8 @@ export type ParsedFragment =
   | { type: "heading"; text: string; raw: string }
   | { type: "sheet"; name: string; raw: string }
   | { type: "sheetRange"; sheet?: string; range: CellRange; isRowForm: boolean; raw: string }
-  | { type: "element"; id: string; raw: string };
+  | { type: "element"; id: string; raw: string }
+  | { type: "lines"; start: number; end: number; raw: string };
 
 export const OPEN_END = Number.POSITIVE_INFINITY;
 
@@ -190,5 +194,21 @@ export function parseFragment(raw: string, kind: RenderKind): ParsedFragment | n
     return { type: "element", id: text, raw: text };
   }
 
-  return null; // "card", "pages"/"numbers" (no fragment grammar), and unparsed fragments
+  if (kind === "text") {
+    // v0.8 G2: `#5:20` — INCLUSIVE 1-based line range. Shape-identical to the
+    // sheet row form but dispatched per kind (isolated grammars by design).
+    // Bare numbers (`#12`) are deliberately NOT accepted — they stay reserved
+    // for the page mental model (docx/pptx); no single-line excerpt form.
+    const m = ROW_RANGE.exec(text);
+    if (!m) return null;
+    let start = parseInt(m[1], 10);
+    let end = parseInt(m[2], 10);
+    if (!start || !end) return null; // zero rows rejected (rows are 1-based)
+    // "20:5" is a typo for "5:20" — normalize instead of failing (same rule
+    // as page ranges and cell ranges).
+    if (start > end) [start, end] = [end, start];
+    return { type: "lines", start, end, raw: text };
+  }
+
+  return null; // "card", "iwork", and unparsed fragments
 }

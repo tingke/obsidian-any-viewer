@@ -125,7 +125,37 @@ try {
   const h = parseFragment("header", "html");
   assert.equal(h.type, "element");
   assert.equal(h.id, "header");
+  // v0.8 F1: new HTML variants share the element-id grammar (kind dispatch by
+  // caller — parseFragment sees "html" regardless of which ext mapped to it)
+  const hx = parseFragment("toc", "html");
+  assert.equal(hx.type, "element");
+  assert.equal(hx.id, "toc");
+  // unicode/whitespace ids pass through raw (renderer matches by getElementById)
+  const hu = parseFragment("我的 区块", "html");
+  assert.equal(hu.id, "我的 区块");
+  // txt element-like fragment is NOT valid (lines grammar only) — no leak
+  assert.equal(parseFragment("我的 区块", "text"), null);
   assert.equal(parseFragment("anything", "card"), null);
+
+  // --- text line ranges (v0.8 G2) ---
+  const t1 = parseFragment("5:20", "text");
+  assert.equal(t1.type, "lines");
+  assert.deepEqual([t1.start, t1.end], [5, 20]);
+  assert.equal(t1.raw, "5:20");
+  const t2 = parseFragment("20:5", "text"); // reversed → normalize
+  assert.deepEqual([t2.start, t2.end], [5, 20]);
+  const t3 = parseFragment("7:7", "text"); // single line via range form
+  assert.deepEqual([t3.start, t3.end], [7, 7]);
+  // invalid inputs → null → whole-file fallback
+  assert.equal(parseFragment("abc", "text"), null);
+  assert.equal(parseFragment("12", "text"), null); // bare number reserved for pages
+  assert.equal(parseFragment("5:", "text"), null);
+  assert.equal(parseFragment(":20", "text"), null);
+  assert.equal(parseFragment("0:20", "text"), null); // zero rejected
+  assert.equal(parseFragment("5:0", "text"), null);
+  assert.equal(parseFragment("5:20:30", "text"), null);
+  assert.equal(parseFragment("-5:20", "text"), null);
+  assert.equal(parseFragment("", "text"), null);
 
   // sheet row form untouched (kind-isolated dispatch)
   const sIso = parseFragment("5:20", "sheet");
