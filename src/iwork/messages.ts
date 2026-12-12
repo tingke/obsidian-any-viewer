@@ -327,7 +327,24 @@ const SPECS: Record<string, Spec> = {
     1: f("key"),
     3: f("string", "str"),
     4: f("reference", "ref"),
+    6: f("format", "msg", "TSK.FormatStructArchive"),
     9: f("richTextPayload", "ref"),
+  },
+  // Cell value formatting (TSK.FormatStructArchive). Numbers keeps the display
+  // format here — percent/currency/decimals — instead of in a separate table.
+  "TSK.FormatStructArchive": {
+    1: f("format_type"),
+    2: f("decimal_places"),
+    3: f("currency_code", "str"),
+    4: f("negative_style"),
+    5: f("show_thousands_separator", "bool"),
+    6: f("use_accounting_style", "bool"),
+    8: f("base"),
+    9: f("base_places"),
+    11: f("fraction_accuracy"),
+    14: f("date_time_format", "str"),
+    18: f("custom_format_string", "str"),
+    19: f("scale_factor", "f64"),
   },
   "TST.RichTextPayloadArchive": { 1: f("storage", "ref") },
   "TST.TableStyleNetworkArchive": {
