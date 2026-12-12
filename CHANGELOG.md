@@ -2,17 +2,19 @@
 
 记录 Any Viewer 的所有重要变更，格式参考 Keep a Changelog；版本号与 `manifest.json` 一致。
 
-## 0.8.0 — 2026-12-09
+## 0.8.0 — 2026-12-12
 
-显示深化 + 功能补齐包：一个新格式、一套新语法、深链开链，以及 docx→Markdown 副线。
+显示深化 + 功能补齐包：两个新格式族、一套新语法、深链开链，以及 docx→Markdown 副线。
 
 ### 新格式
 
+- **Apple iWork（.pages / .key / .keynote / .numbers）**：纯前端解析 IWA/protobuf 格式（无 WASM、移动端可行）。Pages 正文（标题层级、粗斜体、缩进段距、行内图片与表格、浮动对象归位、分节母版与显式分页符）、Keynote 幻灯片（渐变/画布、形状描边与圆角、组内元素定位、段落色优先）、Numbers 工作簿（sheet 标签页、保留原文档配色/字体/列宽/合并带行、数字格式的百分比/货币/小数位与千位分隔）。`.key`/`.keynote` 共用页码语法 `#page=N~M`，`.numbers` 共用 `#Sheet` / `#Sheet!A1:D10` / `#5:20`。iWork '13+ 支持；旧版 '08/'09 与加密文档自动识别并给出提示。**默认关闭**——需在设置中开启，避免抢占其他 iWork 插件的扩展名
 - **纯文本 .txt**：嵌入 + 标签页双通道渲染（等宽字体、主题 surface、自动换行）；GBK 编码文件自动兜底（先 UTF-8 严格解码，失败回退 GBK——中文库里 GBK txt 不再乱码，这是 Obsidian 裸编辑器不管的痛点）；超大文件对齐 html 源码视图的 1M 字符截断 + 提示；标签页搜索与阅读位置记忆直接生效；设置新增「纯文本（.txt）」开关（关闭回退卡片、让出扩展名）
 
 ### 新语法
 
 - **行区间片段 `#5:20`**（txt）：嵌入裁剪显示第 5–20 行、标签页渲染全文并定位到起始行（两种片段语义并存，与既有通道一致）；写反自动归一化、零与负数拒绝、坏片段回退整文件。`#12` 这类裸数字有意不收（留给 docx/pptx 的页码心智）。语法两件套凑齐第四类片段：页（docx/pptx）/ 单元格（xlsx）/ 元素（html）/ 行（txt）
+- **iWork 接入既有语法**（不新增文法）：`.key`/`.keynote` 复用页码 `#page=N` / `#page=N~M`，`.numbers` 复用 `#Sheet` / `#Sheet!A1:D10` / `#5:20`——同一套语法按 kind 分派，隔离而不扩张
 
 ### 深链开链
 
@@ -31,6 +33,10 @@
 
 - **「用系统应用打开」移动端收口**：feature-detect `app.openWithDefaultApp`——此前移动端点击只会弹"平台不支持"，现在交给系统打开处理器（老版本 App 无此 API 时保持原提示）
 - README 双语新增移动端支持声明（各格式移动端行为如实写明）；真机实测矩阵进 `promo/test-note-v0.8.md`
+
+### 性能
+
+- **启动体积再优化**：pptx-preview + echarts + zrender + lodash 拆为独立惰性 chunk（`pptx.js`，约 1.41MB），首次渲染 pptx 时才 require（桌面）；main.js 1.88MB → 0.66MB。docx→Markdown 的 mammoth + turndown 同样拆为 `docx-md.js`（约 0.30MB），零启动开销；移动端无 require 时给出明确提示
 
 ### 修复
 

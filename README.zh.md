@@ -203,7 +203,7 @@ README 中的演示动图由 `promo/make_demo_gifs.py` 生成（`python3 promo/m
 - `.pptx` 为静态预览，不播放动画与音视频
 - 预览内搜索仅覆盖 docx / xlsx / pptx / txt 的标签页（html 正文在 iframe 内、嵌入不提供搜索条）
 - 预览内搜索覆盖 docx / xlsx / pptx / txt / pages / keynote / numbers 的标签页（html 正文在 iframe 内、嵌入不提供搜索条）
-- iWork 预览为语义 HTML 渲染（保真度取舍）：不分页、浮动对象按出现顺序列出，页眉页脚/脚注/批注不渲染；旧版 iWork '08/'09 与加密文档会识别并给出友好提示
+- iWork 预览为语义 HTML 渲染（保真度取舍）：Pages 按分节与显式分页符分页（分页由内容高度流式推算，可能与原版面早/晚一点断页）；浮动对象按页定位，页眉页脚/脚注/批注不渲染；旧版 iWork '08/'09 与加密文档会识别并给出友好提示
 - 阅读位置记忆仅作用于标签页通道；片段定位始终优先于记忆恢复
 - docx 大纲依赖标准内置标题样式（Word 写入的 canonical styleId）；非 Word 生成器若使用非标准样式 id，大纲会静默留空
 - `.log` 不接管、txt 单行片段 `#12` 不支持（均为有意划界）
