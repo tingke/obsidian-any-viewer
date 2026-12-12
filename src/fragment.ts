@@ -5,13 +5,15 @@ import type { RenderKind } from "./renderers";
  *
  * Grammar by renderer kind — case-insensitive, `~` canonical for ranges
  * (`-` accepted), fragments must precede the `|alias` (Obsidian grammar):
- *   pptx / docx : `page=N` / `N` (single page, N ≡ N~N), `page=N~M` / `N~M`
- *                 (range; open end `page=3~` means "to the last page"),
+ *   pptx / docx / keynote : `page=N` / `N` (single page, N ≡ N~N),
+ *                 `page=N~M` / `N~M` (range; open end `page=3~` means "to
+ *                 the last page"; keynote pages = slides),
  *   docx only   : any other text = heading fragment (v0.6) — `#章节标题`,
  *                 unresolved headings fall back to the whole document,
- *   sheet       : `SheetName`, `A1:D10`, `5:20` (rows), `SheetName!A1:D10`,
- *                 `SheetName!5:20` — split at the LAST `!` so names may
- *                 contain spaces/unicode,
+ *   sheet /     : `SheetName`, `A1:D10`, `5:20` (rows), `SheetName!A1:D10`,
+ *   numbers       `SheetName!5:20` — split at the LAST `!` so names may
+ *                 contain spaces/unicode (numbers = Apple spreadsheet,
+ *                 same mental model and grammar as xlsx),
  *   html        : any text = element id to scroll into view.
  *
  * Anything unparsed → null → callers render the whole file (silent fallback).
@@ -113,12 +115,40 @@ function parseRowRangeForm(text: string): CellRange | null {
   return { sc: 1, sr, ec: 0, er };
 }
 
+/**
+ * v0.8 B (deep links): split a link's `path#fragment` across BOTH channels
+ * the link layer sees. Editor links carry `data-href` / `href` (percent-
+ * encoded, hash kept); reading-view chips resolve via `data-path` + text.
+ * Splits at the FIRST "#" — link fragments are raw text (a literal `%23` in
+ * the filename decodes before splitting never happens here; the hash always
+ * wins). Returns null for fragmentless links (native Obsidian behavior).
+ */
+export function splitLinkFragment(linktext: string): { path: string; fragmentRaw: string } | null {
+  const hash = linktext.indexOf("#");
+  if (hash < 0) return null;
+  const rawPath = linktext.slice(0, hash).trim();
+  if (!rawPath) return null; // `[[#heading]]` — same-note heading, never ours
+  let path = rawPath;
+  let fragmentRaw = linktext.slice(hash + 1).trim();
+  try {
+    path = decodeURIComponent(rawPath);
+  } catch {
+    /* keep raw */
+  }
+  try {
+    fragmentRaw = decodeURIComponent(fragmentRaw);
+  } catch {
+    /* keep raw */
+  }
+  return { path, fragmentRaw };
+}
+
 /** Parse `fragmentRaw` for `kind`; returns null when it matches no form. */
 export function parseFragment(raw: string, kind: RenderKind): ParsedFragment | null {
   const text = raw.trim();
   if (!text) return null;
 
-  if (kind === "pptx" || kind === "docx") {
+  if (kind === "pptx" || kind === "docx" || kind === "keynote") {
     const m = PAGE_WITH_PREFIX.exec(text) ?? PAGE_BARE.exec(text);
     if (m) {
       const pages = parsePageForm(m);
@@ -132,12 +162,12 @@ export function parseFragment(raw: string, kind: RenderKind): ParsedFragment | n
     if (/^page=/i.test(text)) return null;
     // docx only: any other text is a heading fragment (v0.6) — matched against
     // rendered heading paragraphs; not-found headings fall back to the whole
-    // document. pptx keeps the stricter "unparsed → null" behavior.
+    // document. pptx/keynote keep the stricter "unparsed → null" behavior.
     if (kind === "docx") return { type: "heading", text, raw: text };
     return null;
   }
 
-  if (kind === "sheet") {
+  if (kind === "sheet" || kind === "numbers") {
     // "Sheet 2!A1:D10" — the range part never contains "!", so split at the
     // LAST "!" and fall through to sheet-name when the right side isn't one.
     const bang = text.lastIndexOf("!");
@@ -160,5 +190,5 @@ export function parseFragment(raw: string, kind: RenderKind): ParsedFragment | n
     return { type: "element", id: text, raw: text };
   }
 
-  return null; // "card" and unparsed fragments
+  return null; // "card", "pages"/"numbers" (no fragment grammar), and unparsed fragments
 }

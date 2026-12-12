@@ -1,5 +1,6 @@
 import { TFile } from "obsidian";
 import type AnyViewerPlugin from "./main";
+import type { AnyViewerSettings } from "./settings";
 import { buildFileCard } from "./card";
 import { buildDocxOutline, findDocxHeading, renderDocx, type DocxOutlineEntry } from "./docx";
 import type { PageRange, ParsedFragment } from "./fragment";
@@ -7,18 +8,28 @@ import { renderHtmlFrame, renderHtmlSource, createVaultAssetReader } from "./htm
 import type { ReadingPosition } from "./positions";
 import { renderPptx } from "./pptx";
 import { renderSheet, type SheetRenderOpts } from "./sheet";
-import { DOCX_EXTS, HTML_EXTS, PPTX_EXTS, SHEET_EXTS, pluginAbsolutePath } from "./util";
+import { renderIworkKeynote, renderIworkNumbers, renderIworkPages, locateIworkKeynote, type IworkStrings } from "./iwork";
+import { DOCX_EXTS, HTML_EXTS, IWORK_EXTS, KEY_EXTS, NUMBERS_EXTS, PAGES_EXTS, PPTX_EXTS, SHEET_EXTS, pluginAbsolutePath } from "./util";
 import { t } from "./i18n";
 
-export type RenderKind = "docx" | "sheet" | "pptx" | "html" | "card";
+export type RenderKind = "docx" | "sheet" | "pptx" | "html" | "pages" | "keynote" | "numbers" | "card";
 
 /** Map a lowercase extension to the renderer kind; disabled formats are skipped entirely
  *  (leaving them to Obsidian or other plugins), unknown types fall back to the card. */
-export function kindForExt(ext: string, opts: { docx: boolean; sheet: boolean; pptx: boolean; html: boolean; card: boolean }): RenderKind | null {
+export function kindForExt(
+  ext: string,
+  opts: { docx: boolean; sheet: boolean; pptx: boolean; html: boolean; iwork: boolean; card: boolean }
+): RenderKind | null {
   if (DOCX_EXTS.includes(ext)) return opts.docx ? "docx" : null;
   if (SHEET_EXTS.includes(ext)) return opts.sheet ? "sheet" : null;
   if (PPTX_EXTS.includes(ext)) return opts.pptx ? "pptx" : null;
   if (HTML_EXTS.includes(ext)) return opts.html ? "html" : null;
+  if (IWORK_EXTS.includes(ext)) {
+    if (!opts.iwork) return null;
+    if (PAGES_EXTS.includes(ext)) return "pages";
+    if (KEY_EXTS.includes(ext)) return "keynote"; // .key and legacy .keynote
+    if (NUMBERS_EXTS.includes(ext)) return "numbers";
+  }
   return opts.card ? "card" : null;
 }
 
@@ -192,6 +203,7 @@ export class SheetRenderer extends FileRenderer {
     // R3: ABSOLUTE plugin dir locates the lazily-required exceljs chunk
     // (manifest.dir alone is vault-relative and require() can't resolve it)
     sheetOpts.manifestDir = pluginAbsolutePath(ctx.plugin.app, ctx.plugin.manifest.dir ?? "") ?? undefined;
+    sheetOpts.zebra = ctx.plugin.settings.tableStripe;
     await renderSheet(ctx.stage, ctx.file, ctx.data, t(ctx.plugin.settings), sheetOpts);
   }
 
@@ -219,7 +231,7 @@ export class PptxRenderer extends FileRenderer {
     ctx.stage.addClass("no-scroll"); // the pptx viewer scrolls internally
     const width = ctx.opts.pptxWidth ?? Math.max(480, Math.min(960, ctx.stage.clientWidth || ctx.host.clientWidth || 800));
     const height = ctx.opts.pptxHeight ?? Math.round((width * 9) / 16);
-    renderPptx(ctx.stage, ctx.data, width, height, {
+    await renderPptx(ctx.plugin, ctx.stage, ctx.file, ctx.data, width, height, {
       pageRange: ctx.opts.locate ? undefined : pagesOf(ctx.frag),
       locatePage: pagesOf(ctx.opts.locate)?.start,
     });
@@ -267,6 +279,7 @@ export class HtmlRenderer extends FileRenderer {
       resourceUrl,
       scrollToId,
       extractElement,
+      // F2: environment hint for the page's own prefers-color-scheme rules
       // R4: sibling assets (style.css etc.) resolve through the vault first
       readVaultAsset: createVaultAssetReader(ctx.plugin, ctx.file.path),
     });
@@ -288,11 +301,126 @@ export class CardRenderer extends FileRenderer {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Apple iWork (.pages / .key / .numbers) — one family, three renderer kinds.
+// The parse/model layer lives in src/iwork/; these classes only glue
+// fragments + localized strings onto the DOM emitters in src/iwork.ts.
+// ---------------------------------------------------------------------------
+
+function iworkStringsOf(settings: AnyViewerSettings): IworkStrings {
+  const T = t(settings);
+  return {
+    legacy: T.iworkLegacy,
+    encrypted: T.iworkEncrypted,
+    format: T.iworkFormat,
+    pdfImage: T.iworkPdfImage,
+    floating: T.iworkFloating,
+  };
+}
+
+export class IworkPagesRenderer extends FileRenderer {
+  readonly kind = "pages" as const;
+
+  async render(ctx: RenderContext): Promise<void> {
+    // No fragment grammar for Pages flow documents (no pagination in the
+    // semantic render) — always the whole document, both channels.
+    await renderIworkPages(ctx.stage, ctx.data, { strings: iworkStringsOf(ctx.plugin.settings) });
+  }
+
+  /** Sidebar outline from the rendered headings (h1-h6 carry the levels). */
+  buildOutline(stage: HTMLElement): OutlineEntry[] {
+    const entries: OutlineEntry[] = [];
+    for (const el of Array.from(stage.querySelectorAll<HTMLElement>(".any-viewer-pages :is(h1,h2,h3,h4,h5,h6)"))) {
+      const text = (el.textContent ?? "").trim();
+      if (!text) continue;
+      const level = parseInt(el.tagName[1], 10) || 1;
+      entries.push({ level, text, target: el });
+    }
+    return entries;
+  }
+}
+
+export class IworkKeynoteRenderer extends FileRenderer {
+  readonly kind = "keynote" as const;
+
+  async render(ctx: RenderContext): Promise<void> {
+    // Slide range: embed clips to it (frag); tab locate renders the FULL deck
+    // and scrolls via locate() below — the two fragment semantics of §6,
+    // same split as docx/pptx.
+    await renderIworkKeynote(ctx.stage, ctx.data, {
+      strings: iworkStringsOf(ctx.plugin.settings),
+      range: !ctx.opts.locate ? pagesOf(ctx.frag) : undefined,
+    });
+  }
+
+  locate(ctx: RenderContext): void {
+    locateIworkKeynote(ctx.stage, pagesOf(ctx.opts.locate)?.start);
+  }
+
+  /** No outline: slides render as a full-bleed canvas deck (用户要求). */
+  buildOutline(_stage: HTMLElement): OutlineEntry[] {
+    return [];
+  }
+}
+
+export class IworkNumbersRenderer extends FileRenderer {
+  readonly kind = "numbers" as const;
+
+  async render(ctx: RenderContext): Promise<void> {
+    // Sheet fragments share the xlsx grammar (`#Sheet` / `#Sheet!A1:D10` /
+    // `#5:20`): embeds scope to the sheet (tab bar hidden); tab locate
+    // activates the sheet over the full workbook, then scrolls.
+    const frag = ctx.opts.locate ? undefined : ctx.frag;
+    const sheetFrag =
+      frag && (frag.type === "sheet" || frag.type === "sheetRange") ? frag : undefined;
+    const locateFrag = ctx.opts.locate;
+    const locateSheetFrag =
+      locateFrag && (locateFrag.type === "sheet" || locateFrag.type === "sheetRange") ? locateFrag : undefined;
+    const scoped = locateSheetFrag ?? sheetFrag;
+    await renderIworkNumbers(ctx.stage, ctx.data, {
+      strings: iworkStringsOf(ctx.plugin.settings),
+      zebra: ctx.plugin.settings.tableStripe,
+      activeSheetName:
+        scoped?.type === "sheet"
+          ? scoped.name
+          : scoped?.type === "sheetRange"
+            ? scoped.sheet
+            : !ctx.opts.locate
+              ? ctx.opts.memorySheet
+              : undefined,
+      hideTabBar: !ctx.opts.locate && !!scoped,
+      cellRange: scoped?.type === "sheetRange" ? scoped.range : undefined,
+    });
+  }
+
+  locate(ctx: RenderContext): void {
+    const frag = ctx.opts.locate;
+    if (frag?.type === "sheetRange" && frag.range.sr > 1) {
+      ctx.stage
+        .querySelector<HTMLElement>(`.any-viewer-numbers .any-viewer-sheet-content table tr:nth-child(${frag.range.sr})`)
+        ?.scrollIntoView({ block: "start" });
+    }
+  }
+
+  /** Tab-view memory: remember the active sheet (same channel as xlsx). */
+  positionHint(stage: HTMLElement): { sheet?: string } | undefined {
+    const active = stage.querySelector<HTMLElement>(".any-viewer-numbers .any-viewer-tab.is-active");
+    const sheet = active?.textContent?.trim();
+    return sheet ? { sheet } : undefined;
+  }
+
+  // No outline hook: sheet names already live in the tab bar — a sidebar
+  // listing the same names is pure duplication (user-requested removal).
+}
+
 const REGISTRY: Record<RenderKind, FileRenderer> = {
   docx: new DocxRenderer(),
   sheet: new SheetRenderer(),
   pptx: new PptxRenderer(),
   html: new HtmlRenderer(),
+  pages: new IworkPagesRenderer(),
+  keynote: new IworkKeynoteRenderer(),
+  numbers: new IworkNumbersRenderer(),
   card: new CardRenderer(),
 };
 

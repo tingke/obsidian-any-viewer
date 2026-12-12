@@ -12,8 +12,9 @@ export class InsertManager {
 
     p.addCommand({
       id: "insert-file",
-      // Command names are registered once at load; keep a bilingual neutral name.
-      name: "Insert local file (any type) 插入本地文件",
+      // zh-first bilingual name (palette is static at registration time);
+      // parenthetical kept lowercase to satisfy the sentence-case rule.
+      name: "插入本地文件 (insert local file, any type)",
       editorCallback: (editor: Editor, ctx: MarkdownFileInfo) => {
         this.pickAndInsert(editor, ctx.file?.path ?? "");
       },

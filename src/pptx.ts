@@ -1,5 +1,9 @@
-import { init as pptxInit } from "pptx-preview";
+import { TFile } from "obsidian";
+import type AnyViewerPlugin from "./main";
 import type { PageRange } from "./fragment";
+import { loadPptxPreview, type PptxPreviewModule } from "./pptx-lazy";
+import { pluginAbsolutePath } from "./util";
+import { t } from "./i18n";
 
 interface PptxRenderOpts {
   /** Embed mode: hide slides outside the range. */
@@ -13,12 +17,32 @@ const SLIDE_STABLE_MS = 250;
 /** Frame cap for the stability watch (~4s at 60fps) before applying anyway. */
 const SLIDE_WATCH_FRAMES = 240;
 
-/** Render a .pptx into `container` with the given slide viewport size. */
-export function renderPptx(container: HTMLElement, data: ArrayBuffer, width: number, height: number, opts?: PptxRenderOpts): void {
+/**
+ * Render a .pptx into `container`. The pptx-preview library (+ its echarts/
+ * lodash chart deps) loads from the lazy sibling chunk on first use —
+ * desktop only. Mobile (or a missing chunk) renders a graceful fallback
+ * box instead of slides (recorded tradeoff, v0.8 体积优化).
+ */
+export async function renderPptx(
+  plugin: AnyViewerPlugin,
+  container: HTMLElement,
+  file: TFile,
+  data: ArrayBuffer,
+  width: number,
+  height: number,
+  opts?: PptxRenderOpts
+): Promise<void> {
+  const absDir = pluginAbsolutePath(plugin.app, plugin.manifest.dir ?? "") ?? undefined;
+  const lib: PptxPreviewModule | null = await loadPptxPreview(absDir);
+  if (!lib) {
+    renderPptxFallback(container, plugin, file);
+    return;
+  }
+
   const wrap = container.createDiv({ cls: "any-viewer-pptx" });
   const w = Math.max(320, Math.min(1600, Math.round(width) || 960));
   const h = Math.max(180, Math.round(height) || Math.round((w * 9) / 16));
-  const viewer = pptxInit(wrap, { width: w, height: h });
+  const viewer = lib.init(wrap, { width: w, height: h });
   viewer.preview(data);
 
   const range = opts?.pageRange;
@@ -54,6 +78,17 @@ export function renderPptx(container: HTMLElement, data: ArrayBuffer, width: num
     } else console.warn("[Any Viewer] pptx slides never appeared — page range not applied");
   };
   window.requestAnimationFrame(tick);
+}
+
+/**
+ * Graceful fallback when the lazy chunk is unavailable (mobile: no Node
+ * runtime; desktop: chunk missing from an old install). Honest copy per
+ * channel is impossible here — one generic message covers both.
+ */
+function renderPptxFallback(container: HTMLElement, plugin: AnyViewerPlugin, file: TFile): void {
+  const box = container.createDiv({ cls: "any-viewer-pptx-fallback" });
+  box.createDiv({ cls: "any-viewer-pptx-fallback-title", text: file.name });
+  box.createDiv({ cls: "any-viewer-pptx-fallback-text", text: t(plugin.settings).pptxMobileUnsupported });
 }
 
 /**
