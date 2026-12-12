@@ -1747,6 +1747,32 @@ body.av-custom-file-colors :is(.any-viewer-embed, .any-viewer-view) {
 }
 
 /* floating-drawables annex (Pages) */
+/* decorative shape fill on a paginated page (Pages section-master marks,
+   colour blocks) — fills its positioned frame */
+.av-shape-box {
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+}
+
+.av-shape-box.av-shape-pill,
+.av-shape-box.av-shape-rounded {
+  border-radius: inherit;
+}
+
+/* positioned objects on a paginated .pages page (floating drawables and the
+   section-master layer that repeats on every page) */
+.av-float {
+  position: absolute;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+/* section-master objects sit behind the page content */
+.av-float-master {
+  z-index: 0;
+}
+
 .av-floating {
   margin-top: var(--av-space-4);
   padding-top: var(--av-space-2);

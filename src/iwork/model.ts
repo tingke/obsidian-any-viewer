@@ -125,6 +125,11 @@ export interface PagesDocModel {
   marginBottomPt?: number;
   /** Page footer text (footer storage), repeated on every page. */
   footerText?: string;
+  /** Section-master objects: painted on EVERY page. Pages keeps them as
+   *  standalone drawables that no text run references (the author moved them
+   *  into the section master so they repeat), so they are collected by being
+   * unreferenced rather than by a parent link. */
+  repeating?: Drawable[];
 }
 
 const PARA_BREAK = /[\n\r\u2028\u2029]+$/;
@@ -487,7 +492,12 @@ export function storageToParas(pkg: IworkPackage, storage: IworkMsg | null): Par
     ranges.push({ start: 0, end: total });
   }
 
+  let pendingBreak = false;
   for (const range of ranges) {
+    const rangeText = runes.slice(range.start, range.end).join("");
+    // Pages stores a manual page break as U+0005 at the end of the paragraph
+    // it follows (CONTROL_CHARS strips it later, so read it here).
+    const breaksAfter = rangeText.includes("\u0005");
     const rangeAttachments = legacy
       ? []
       : attachments.filter((a) => a.pos >= range.start && (a.pos < range.end || (range.end === total && a.pos <= range.end)));
@@ -505,7 +515,10 @@ export function storageToParas(pkg: IworkPackage, storage: IworkMsg | null): Par
     if (!hasContent && !style.css.length) continue;
     const level = style.outline ?? 0;
     const tag: ParaTag = level >= 1 && level <= 6 ? (`h${level}` as ParaTag) : "p";
-    paras.push({ tag, css: style.css, runs });
+    const model2: ParaModel = { tag, css: style.css, runs };
+    if (pendingBreak) model2.pageBreakBefore = true;
+    pendingBreak = breaksAfter;
+    paras.push(model2);
   }
   return paras;
 }
@@ -729,17 +742,32 @@ export function buildTableModel(pkg: IworkPackage, modelRef: number): Drawable {
   let last = visible.length - 1;
   while (last >= first && !used(last)) last--;
   if (last < first) {
-    // nothing anywhere — keep a single empty column for structure
+    // No cell had content (an empty grid): keep the table's full width so the
+    // visible structure survives instead of collapsing to one column.
     first = 0;
-    last = 0;
+    last = Math.max(0, visible.length - 1);
   }
+  // A table with dimensions but no stored cell records (a freshly inserted
+  // grid) still renders as an empty grid in Pages/Numbers — synthesise the rows
+  // so the visible structure survives.
+  if (!rows.length) {
+    const rowCount = numField(tm, "number_of_rows") ?? 0;
+    const synthCols = visible.length || (numField(tm, "number_of_columns") ?? 0);
+    for (let r = 0; r < rowCount; r++) {
+      rows.push(Array.from({ length: synthCols }, () => ({ empty: true })));
+    }
+  }
+
   const trimmed = rows.map((r) => r.slice(first, last + 1));
   // Keep ONE trailing blank row when the document has any: the table's own
   // grid includes that spacer row (visible in Pages/Numbers as an empty band
   // under the last data row). Extra trailing blanks beyond one are noise.
   let trailingBlanks = 0;
   for (let i = trimmed.length - 1; i >= 0 && trimmed[i].every((c) => c.empty); i--) trailingBlanks++;
-  if (trailingBlanks > 1) trimmed.splice(trimmed.length - (trailingBlanks - 1));
+  // An entirely empty grid keeps its full height (it is the visible table);
+  // only a table with data trims surplus blank rows down to one spacer.
+  const allBlank = trailingBlanks === trimmed.length;
+  if (!allBlank && trailingBlanks > 1) trimmed.splice(trimmed.length - (trailingBlanks - 1));
 
   const colWidths = widths
     ? (() => {
@@ -1384,6 +1412,21 @@ export function buildPagesModel(pkg: IworkPackage): PagesDocModel {
     }
   }
 
+  // Section-master objects (Pages: Arrange > Section Masters > Move Object to
+  // Section Master) repeat on every page. They are NOT anchored by any text run
+  // and nothing references them, so the reliable signal is "a drawable record
+  // that no other record points at".
+  const repeating: Drawable[] = [];
+  const referenced = collectReferencedIds(pkg);
+  for (const [id, rec] of pkg.records) {
+    if (rec.n !== "TSWP.ShapeInfoArchive" && rec.n !== "TSD.ImageArchive") continue;
+    if (referenced.has(id)) continue;
+    const drawable = buildDrawable(pkg, id);
+    if (drawable.k === "skip") continue;
+    if (!drawable.geometry) continue;
+    repeating.push(drawable);
+  }
+
   // Page footer: the dedicated footer storage (kind 1) holds the running
   // footer text ("doc name · url"), repeated at the bottom of every page.
   let footerText: string | undefined;
@@ -1407,7 +1450,41 @@ export function buildPagesModel(pkg: IworkPackage): PagesDocModel {
     marginTopPt: doc ? numField(doc, "top_margin") : undefined,
     marginBottomPt: doc ? numField(doc, "bottom_margin") : undefined,
     footerText,
+    repeating: repeating.length ? repeating : undefined,
   };
+}
+
+/** Ids referenced by any record (varint fields, and field-1 refs inside
+ *  length-delimited sub-messages). Used to spot orphaned section-master
+ *  drawables that no anchor points at. */
+function collectReferencedIds(pkg: IworkPackage): Set<number> {
+  const seen = new Set<number>();
+  for (const rec of pkg.records.values()) {
+    if (!rec.raw) continue;
+    try {
+      const rd = new WireReader(rec.raw, rec.raw.length);
+      while (!rd.done) {
+        const tag = rd.uvarint();
+        const wt = tag % 8;
+        if (wt === 0) seen.add(rd.uvarint());
+        else if (wt === 2) {
+          const b = rd.bytes();
+          try {
+            const ir = new WireReader(b, b.length);
+            while (!ir.done) {
+              const t2 = ir.uvarint();
+              const n2 = Math.floor(t2 / 8), w2 = t2 % 8;
+              if (n2 === 1 && w2 === 0) seen.add(ir.uvarint());
+              else ir.skip(w2);
+            }
+          } catch { /* opaque */ }
+        } else if (wt === 1) rd.skip(1);
+        else if (wt === 5) rd.skip(5);
+        else break;
+      }
+    } catch { /* opaque */ }
+  }
+  return seen;
 }
 
 /** Largest run font size (pt) in a paragraph, from its resolved char styles. */

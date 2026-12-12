@@ -76,7 +76,7 @@ export async function renderIworkPages(stage: HTMLElement, data: ArrayBuffer, op
     width: `${Math.round(contentWidthPt)}pt`,
   });
 
-  type FlowItem = { el: HTMLElement; kind: "para" | "block"; drawable?: Drawable; sectionBreak?: boolean };
+  type FlowItem = { el: HTMLElement; kind: "para" | "block"; drawable?: Drawable; sectionBreak?: boolean; headingBreak?: boolean };
   const items: FlowItem[] = [];
   const blocksByAfter = new Map<number, Drawable[]>();
   for (const b of model.blocks) {
@@ -90,6 +90,7 @@ export async function renderIworkPages(stage: HTMLElement, data: ArrayBuffer, op
       el: null as unknown as HTMLElement,
       kind: "para",
       sectionBreak: para.sectionHeading === true || para.pageBreakBefore === true,
+      headingBreak: para.sectionHeading === true,
     });
     paraIdx++;
     const blocks = blocksByAfter.get(paraIdx - 1);
@@ -151,9 +152,9 @@ export async function renderIworkPages(stage: HTMLElement, data: ArrayBuffer, op
       current = [];
       used = 0;
       prevMarginBottom = 0;
-      // Pages shows a blank page between the cover and the first major
-      // section — reproduce it once (footer-only page).
-      if (item.sectionBreak && !blankAfterCover && pages.length === 1) {
+      // Pages shows a blank page between the cover and the first MAJOR section
+      // (the brochure). An explicit page-break marker must not add a blank page.
+      if (item.headingBreak && !blankAfterCover && pages.length === 1) {
         pages.push([]);
         blankAfterCover = true;
       }
@@ -237,6 +238,23 @@ export async function renderIworkPages(stage: HTMLElement, data: ArrayBuffer, op
           height: g.h > 0 ? `${round2((g.h / (pageHeightPt - marginTop - marginBottom)) * 100)}%` : "auto",
         });
         await emitDrawable(holder, f.drawable, pkg, opts.strings, true);
+      }
+      rescaleTree(page, contentWidthPt);
+    }
+
+    // Section-master objects (Pages repeats them on every page).
+    if (model.repeating?.length) {
+      for (const d of model.repeating) {
+        const g = d.k === "skip" ? undefined : d.geometry;
+        if (!g) continue;
+        const holder = page.createDiv({ cls: "av-float av-float-master" });
+        holder.setCssProps({
+          left: `${round2(((g.x - pageOriginX) / contentWidthF) * 100)}%`,
+          top: `${round2(((g.y - pageOriginY) / (pageHeightPt - marginTop - marginBottom)) * 100)}%`,
+          width: `${round2((g.w / contentWidthF) * 100)}%`,
+          height: g.h > 0 ? `${round2((g.h / (pageHeightPt - marginTop - marginBottom)) * 100)}%` : "auto",
+        });
+        await emitDrawable(holder, d, pkg, opts.strings, true);
       }
       rescaleTree(page, contentWidthPt);
     }
@@ -516,6 +534,18 @@ async function emitDrawable(container: HTMLElement, d: Drawable, pkg: IworkPacka
       await emitParas(box, d.paras, pkg, strings, undefined, false, flow ? 595 : 0);
       return;
     }
+    case "shape": {
+      // Decorative/positioned shape (Pages section-master marks, rule bars,
+      // colour blocks). Without this case they were silently dropped.
+      const box = container.createDiv({ cls: "av-shape-box" });
+      applyCss(box, d.css ?? []);
+      applyFillVisual(box, d.fill, (d.css ?? []).some((x) => x.p === "color"));
+      applyShapeRadius(box, d);
+      if (d.paras.length) {
+        await emitParas(box, d.paras, pkg, strings, undefined, false, flow ? 595 : 0);
+      }
+      return;
+    }
     case "group": {
       const box = container.createDiv({ cls: "av-group" });
       for (const child of d.children) {
@@ -684,13 +714,15 @@ function applyStrokeVisual(el: HTMLElement, stroke: string | undefined, basisPt:
  */
 function applyShapeRadius(el: HTMLElement, d: { geometry?: { w: number; h: number }; stroke?: string; fill?: string }): void {
   const g = d.geometry;
-  if (!g || !d.stroke) return;
-  const isPill = g.h > 0 && g.w >= g.h * 2.2 && g.h <= 90;
-  if (isPill) {
+  if (!g || g.w <= 0 || g.h <= 0) return;
+  if (!d.stroke && !d.fill) return;
+  // Wide and short → pill ends (labels, progress bars).
+  if (g.w >= g.h * 2.2 && g.h <= 90) {
     el.addClass("av-shape-pill");
     return;
   }
-  if (g.w >= 150 && g.h >= 90) el.addClass("av-shape-rounded");
+  // Card/block sized squares carry a soft corner in both apps.
+  if (g.w >= 60 && g.h >= 60) el.addClass("av-shape-rounded");
 }
 
 // ---------------------------------------------------------------------------

@@ -205,6 +205,11 @@ const SPECS: Record<string, Spec> = {
     35: f("bottom_margin", "f32"),
   },
   "TP.FloatingDrawablesArchive": { 1: rep("page_groups", "msg", "TP.PageGroup") },
+  // Page-level z-order: EVERY drawable the page paints, in paint order. This is
+  // what surfaces objects that no text run anchors (Pages keeps loose shapes
+  // here instead of in the body's attachment table) — e.g. a decorative box
+  // that must appear on a later page than the paragraph flow.
+  "TP.DrawablesZOrderArchive": { 1: rep("drawables", "ref") },
   "TP.PageGroup": {
     1: f("page_index"),
     2: rep("background_drawables", "msg", "TP.DrawableEntry"),
