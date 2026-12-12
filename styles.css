@@ -1588,12 +1588,42 @@ body.av-custom-file-colors :is(.any-viewer-embed, .any-viewer-view) {
 }
 
 .av-textbox:empty,
+.av-group {
+  position: relative;
+}
+
+.av-group-child {
+  position: absolute;
+  box-sizing: border-box;
+}
+
+/* auto-sized group label (pill caption / icon label): no authored width, so it
+   sizes to its text and centres on the anchor */
+.av-group-child-auto {
+  width: auto;
+  display: flex;
+  justify-content: center;
+  white-space: nowrap;
+  translate: -50% 0;
+}
+
 .av-group:empty {
   display: none;
 }
 
 .av-group > * + * {
   margin-top: var(--av-space-2);
+}
+
+/* Keynote decorative shapes — the authored corner radius lives in shape path
+   data the record walk does not expose, so intent is inferred from the frame
+   (see applyShapeRadius in iwork.ts). */
+.av-shape-pill {
+  border-radius: 999px;
+}
+
+.av-shape-rounded {
+  border-radius: 12pt;
 }
 
 /* tables (Pages inline tables & Numbers sheets) */
@@ -1717,6 +1747,32 @@ body.av-custom-file-colors :is(.any-viewer-embed, .any-viewer-view) {
 }
 
 /* floating-drawables annex (Pages) */
+/* decorative shape fill on a paginated page (Pages section-master marks,
+   colour blocks) — fills its positioned frame */
+.av-shape-box {
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+}
+
+.av-shape-box.av-shape-pill,
+.av-shape-box.av-shape-rounded {
+  border-radius: inherit;
+}
+
+/* positioned objects on a paginated .pages page (floating drawables and the
+   section-master layer that repeats on every page) */
+.av-float {
+  position: absolute;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+/* section-master objects sit behind the page content */
+.av-float-master {
+  z-index: 0;
+}
+
 .av-floating {
   margin-top: var(--av-space-4);
   padding-top: var(--av-space-2);
@@ -1732,6 +1788,15 @@ body.av-custom-file-colors :is(.any-viewer-embed, .any-viewer-view) {
 /* numbers sheets */
 .any-viewer-numbers {
   padding: var(--av-space-4);
+  /* keep wide grids scrolling inside the pane instead of the document */
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: hidden;
+}
+
+.any-viewer-numbers .av-table-wrap {
+  max-width: 100%;
+  overflow-x: auto;
 }
 
 .av-sheet {

@@ -260,9 +260,9 @@ try {
 
   // --- model: floating drawables + DataInfo lookup ---------------------------
   assert.equal(model.floating.length, 1, "one floating drawable");
-  assert.equal(model.floating[0].k, "image");
-  assert.equal(model.floating[0].entry, "Data/photo.png");
-  assert.equal(model.floating[0].width, 100);
+  assert.equal(model.floating[0].drawable.k, "image");
+  assert.equal(model.floating[0].drawable.entry, "Data/photo.png");
+  assert.equal(model.floating[0].drawable.width, 100);
   const bytes = await pkg.readEntry("Data/photo.png");
   assert.ok(bytes && bytes.length === 3, "readEntry resolves outer-zip Data/ paths");
 

@@ -76,7 +76,7 @@ export async function renderIworkPages(stage: HTMLElement, data: ArrayBuffer, op
     width: `${Math.round(contentWidthPt)}pt`,
   });
 
-  type FlowItem = { el: HTMLElement; kind: "para" | "block"; drawable?: Drawable; sectionBreak?: boolean };
+  type FlowItem = { el: HTMLElement; kind: "para" | "block"; drawable?: Drawable; sectionBreak?: boolean; headingBreak?: boolean };
   const items: FlowItem[] = [];
   const blocksByAfter = new Map<number, Drawable[]>();
   for (const b of model.blocks) {
@@ -90,6 +90,7 @@ export async function renderIworkPages(stage: HTMLElement, data: ArrayBuffer, op
       el: null as unknown as HTMLElement,
       kind: "para",
       sectionBreak: para.sectionHeading === true || para.pageBreakBefore === true,
+      headingBreak: para.sectionHeading === true,
     });
     paraIdx++;
     const blocks = blocksByAfter.get(paraIdx - 1);
@@ -120,8 +121,8 @@ export async function renderIworkPages(stage: HTMLElement, data: ArrayBuffer, op
     if (model.floating.length) {
       const sec = root.createDiv({ cls: "av-floating" });
       sec.createDiv({ cls: "av-floating-caption", text: opts.strings.floating });
-      for (const d of model.floating) {
-        await emitDrawable(sec, d, pkg, opts.strings);
+      for (const f of model.floating) {
+        await emitDrawable(sec, f.drawable, pkg, opts.strings);
       }
     }
     return;
@@ -151,9 +152,9 @@ export async function renderIworkPages(stage: HTMLElement, data: ArrayBuffer, op
       current = [];
       used = 0;
       prevMarginBottom = 0;
-      // Pages shows a blank page between the cover and the first major
-      // section — reproduce it once (footer-only page).
-      if (item.sectionBreak && !blankAfterCover && pages.length === 1) {
+      // Pages shows a blank page between the cover and the first MAJOR section
+      // (the brochure). An explicit page-break marker must not add a blank page.
+      if (item.headingBreak && !blankAfterCover && pages.length === 1) {
         pages.push([]);
         blankAfterCover = true;
       }
@@ -171,20 +172,93 @@ export async function renderIworkPages(stage: HTMLElement, data: ArrayBuffer, op
   if (current.length) pages.push(current);
   measurer.detach();
 
-  for (const pageItems of pages) {
+  // Which page does each paragraph's anchor land on? Floating objects keep
+  // their own page-local coordinates, so they must be drawn on the page that
+  // holds the paragraph they were anchored after (Pages' page layout).
+  const pageOfPara = new Map<number, number>();
+  for (const [pageIdx, pageItems] of pages.entries()) {
+    let cursor = 0;
+    for (const item of pageItems) {
+      if (item.kind === "para") {
+        pageOfPara.set(cursor, pageIdx);
+        cursor++;
+      }
+    }
+  }
+  const floatsByPage = new Map<number, typeof model.floating>();
+  let lastPage = pages.length - 1;
+  for (const f of model.floating) {
+    let pageIdx: number;
+    if (f.pageIndex !== undefined && f.pageIndex >= 0) {
+      pageIdx = Math.min(f.pageIndex, lastPage);
+    } else if (f.afterPara !== undefined) {
+      pageIdx = pageOfPara.get(f.afterPara) ?? lastPage;
+    } else {
+      pageIdx = 0;
+    }
+    if (pageIdx < 0) pageIdx = 0;
+    const list = floatsByPage.get(pageIdx) ?? [];
+    list.push(f);
+    floatsByPage.set(pageIdx, list);
+  }
+
+  const pageOriginX = marginLeft;
+  const pageOriginY = marginTop;
+  const contentWidthF = contentWidthPt;
+
+  for (const [pageIdx, pageItems] of pages.entries()) {
     const page = root.createDiv({ cls: "av-page" });
-    page.setCssProps({
-      paddingTop: `${Math.round(marginTop)}pt`,
-      paddingRight: `${Math.round(marginRight)}pt`,
-      paddingBottom: `${Math.round(marginBottom)}pt`,
-      paddingLeft: `${Math.round(marginLeft)}pt`,
-    });
+    // Page geometry is document data (per-file margins), not a static style —
+    // written through style.setProperty so it stays dynamic. Kebab-case only:
+    // setCssProps feeds style.setProperty and silently drops camelCase.
+    page.style.setProperty("padding-top", `${Math.round(marginTop)}pt`);
+    page.style.setProperty("padding-right", `${Math.round(marginRight)}pt`);
+    page.style.setProperty("padding-bottom", `${Math.round(marginBottom)}pt`);
+    page.style.setProperty("padding-left", `${Math.round(marginLeft)}pt`);
     for (const item of pageItems) {
       page.appendChild(item.el);
     }
     // Rewrite the moved subtree's inline pt values into cqw against the page
     // width — the layout scales proportionally with the display width.
-    rescaleTree(page, pageWidthPt);
+    rescaleTree(page, contentWidthPt);
+
+    // Positioned (floating) objects — absolute boxes in page coordinates.
+    const floats = floatsByPage.get(pageIdx);
+    if (floats?.length) {
+      for (const f of floats) {
+        const g = f.drawable.k === "skip" ? undefined : f.drawable.geometry;
+        if (!g) continue;
+        const holder = page.createDiv({ cls: "av-float" });
+        // Page-local coordinates: subtract the document margins, then express
+        // as percentages of the content box so rescale-free cqw sizing holds.
+        holder.setCssProps({
+          left: `${round2(((g.x - pageOriginX) / contentWidthF) * 100)}%`,
+          top: `${round2(((g.y - pageOriginY) / (pageHeightPt - marginTop - marginBottom)) * 100)}%`,
+          width: `${round2((g.w / contentWidthF) * 100)}%`,
+          height: g.h > 0 ? `${round2((g.h / (pageHeightPt - marginTop - marginBottom)) * 100)}%` : "auto",
+        });
+        await emitDrawable(holder, f.drawable, pkg, opts.strings, true);
+      }
+      rescaleTree(page, contentWidthPt);
+    }
+
+    // Section-master objects (Pages repeats them on every page).
+    if (model.repeating?.length) {
+      for (const d of model.repeating) {
+        const g = d.k === "skip" ? undefined : d.geometry;
+        if (!g) continue;
+        const holder = page.createDiv({ cls: "av-float av-float-master" });
+        holder.setCssProps({
+          left: `${round2(((g.x - pageOriginX) / contentWidthF) * 100)}%`,
+          top: `${round2(((g.y - pageOriginY) / (pageHeightPt - marginTop - marginBottom)) * 100)}%`,
+          width: `${round2((g.w / contentWidthF) * 100)}%`,
+          height: g.h > 0 ? `${round2((g.h / (pageHeightPt - marginTop - marginBottom)) * 100)}%` : "auto",
+        });
+        await emitDrawable(holder, d, pkg, opts.strings, true);
+      }
+      rescaleTree(page, contentWidthPt);
+    }
+
     if (model.footerText) {
       const footer = page.createDiv({ cls: "av-page-footer", text: model.footerText });
       footer.setCssProps({ bottom: `${Math.max(12, Math.round(marginBottom / 2))}pt` });
@@ -195,7 +269,9 @@ export async function renderIworkPages(stage: HTMLElement, data: ArrayBuffer, op
 /** Rewrite inline pt declarations to cqw across a subtree (pages scaling). */
 function rescaleTree(root: HTMLElement, basisPt: number): void {
   const q = (root as unknown as { querySelectorAll?: (s: string) => HTMLElement[] }).querySelectorAll;
-  const els: HTMLElement[] = [root];
+  // The root is the page frame itself: its padding/size are page geometry and
+  // must stay in pt. Only the CONTENT subtree is rescaled.
+  const els: HTMLElement[] = [];
   if (typeof q === "function") els.push(...q.call(root, "*"));
   for (const el of els) {
     const style = el.style;
@@ -352,6 +428,11 @@ async function emitParas(
   for (const [paraIndex, para] of paras.entries()) {
     const el = parent.createEl(para.tag);
     applyCss(el, scaleBasis ? scaleCss(para.css, scaleBasis) : para.css);
+    // Keynote authors colours per paragraph. The text box frame also carries a
+    // base colour, and inherited colour would beat an also-inherited one — so
+    // the paragraph's own colour is written on the paragraph element itself.
+    const paraColor = para.css.find((d) => d.p === "color");
+    if (paraColor) el.setCssProps({ color: paraColor.v });
     const inlineBlocks: Drawable[] = [];
     for (const run of para.runs) {
       if (run.k === "text") {
@@ -365,7 +446,14 @@ async function emitParas(
           target = el.createSpan();
         }
         applyCss(target, scaleBasis ? scaleCss(run.css ?? [], scaleBasis) : run.css ?? []);
-        if (dark && !run.css?.some((d) => d.p === "color")) {
+        // Documented colour wins. It may sit on the RUN or on the PARAGRAPH
+        // style (Keynote authors a whole text box's colours per paragraph —
+        // the cover subtitle is cyan at para level, and checking only the run
+        // made the dark-background fallback overwrite it with white).
+        const hasColor =
+          run.css?.some((d) => d.p === "color") === true ||
+          para.css.some((d) => d.p === "color");
+        if (dark && !hasColor) {
           target.setCssProps({ color: "rgb(255 255 255 / 0.92)" });
         }
         target.appendText(run.text);
@@ -444,6 +532,18 @@ async function emitDrawable(container: HTMLElement, d: Drawable, pkg: IworkPacka
     case "textbox": {
       const box = container.createDiv({ cls: "av-textbox" });
       await emitParas(box, d.paras, pkg, strings, undefined, false, flow ? 595 : 0);
+      return;
+    }
+    case "shape": {
+      // Decorative/positioned shape (Pages section-master marks, rule bars,
+      // colour blocks). Without this case they were silently dropped.
+      const box = container.createDiv({ cls: "av-shape-box" });
+      applyCss(box, d.css ?? []);
+      applyFillVisual(box, d.fill, (d.css ?? []).some((x) => x.p === "color"));
+      applyShapeRadius(box, d);
+      if (d.paras.length) {
+        await emitParas(box, d.paras, pkg, strings, undefined, false, flow ? 595 : 0);
+      }
       return;
     }
     case "group": {
@@ -559,32 +659,82 @@ function applyCellVisual(td: HTMLElement, cell: CellModel): void {
 /** Shared fill/contrast application for table cells and canvas shapes. */
 function applyFillVisual(el: HTMLElement, fill: string | undefined, hasExplicitColor: boolean): void {
   if (!fill) return;
-  const m = /rgb\((\d+)[ ]+(\d+)[ ]+(\d+)/.exec(fill);
-  if (!m) return;
-  const r = Number(m[1]);
-  const g = Number(m[2]);
-  const b = Number(m[3]);
-  const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-  const chroma = Math.max(r, g, b) - Math.min(r, g, b);
-  if (lum >= 0.93 && chroma < 10) return; // white/neutral → theme shows through
-  // Gradients are invalid for backgroundColor — route them to background.
-  if (fill.startsWith("linear-gradient")) {
+  // Gradients first: the value contains rgb(...) stops, so a color-first check
+  // would either mis-read the first stop or drop the gradient entirely.
+  // backgroundColor cannot hold a gradient — it belongs in backgroundImage.
+  if (fill.includes("gradient")) {
     el.style.backgroundImage = fill;
     return;
   }
+  // Modern CSS rgb() may carry an alpha channel ("rgb(10 27 61 / 62%)") —
+  // Keynote's backdrop scrims rely on it, so parse it instead of skipping.
+  const m = /rgb\((\d+)[ ,]+(\d+)[ ,]+(\d+)(?:\s*\/\s*([\d.]+)(%)?)?/.exec(fill);
+  if (!m) {
+    // Any other valid CSS color (named, hex) is better than dropping the fill.
+    el.style.backgroundColor = fill;
+    return;
+  }
+  const r = Number(m[1]);
+  const g = Number(m[2]);
+  const b = Number(m[3]);
+  const alpha = m[4] !== undefined ? (m[5] ? Number(m[4]) / 100 : Number(m[4])) : 1;
+  const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  const chroma = Math.max(r, g, b) - Math.min(r, g, b);
+  // Fully transparent paint is meaningless; near-white opaque paint lets the
+  // theme surface show through (documented behaviour for light documents).
+  if (alpha <= 0.01) return;
+  if (alpha >= 0.99 && lum >= 0.93 && chroma < 10) return;
   el.style.backgroundColor = fill;
   // Explicit text color (documented style) wins; luminance white is only a
   // contrast fallback when the text style doesn't name a color itself.
-  if (lum < 0.6 && !hasExplicitColor) el.setCssProps({ color: "rgb(255 255 255)" });
+  if (alpha >= 0.5 && lum < 0.6 && !hasExplicitColor) el.setCssProps({ color: "rgb(255 255 255)" });
+}
+
+/** Shape outline: iWork shapes carry a stroke (color + width) that reads as a
+ *  CSS border. Without it, Keynote's pill outlines and card frames vanish. */
+function applyStrokeVisual(el: HTMLElement, stroke: string | undefined, basisPt: number): void {
+  if (!stroke) return;
+  const m = /^([\d.]+)pt\s+solid\s+(.*)$/.exec(stroke);
+  if (!m) {
+    el.setCssProps({ border: stroke });
+    return;
+  }
+  const widthPt = Number(m[1]);
+  // Author-space pt → container percentage (cqw) so the outline scales with
+  // the slide, then a px floor keeps hairlines visible at small sizes.
+  const pct = basisPt > 0 ? (widthPt / basisPt) * 100 : 0;
+  el.setCssProps({ border: `${widthPt > 0 ? Math.max(0.5, pct) : 0}cqw solid ${m[2]}` });
+}
+
+/**
+ * Corner radius for a decorative shape. Keynote keeps the radius in the shape
+ * path data, which the current record walk does not expose, so this infers the
+ * authored intent from the frame: a wide shallow outlined box is a pill
+ * (rounded ends), a card-sized box gets a soft corner radius.
+ */
+function applyShapeRadius(el: HTMLElement, d: { geometry?: { w: number; h: number }; stroke?: string; fill?: string }): void {
+  const g = d.geometry;
+  if (!g || g.w <= 0 || g.h <= 0) return;
+  if (!d.stroke && !d.fill) return;
+  // Wide and short → pill ends (labels, progress bars).
+  if (g.w >= g.h * 2.2 && g.h <= 90) {
+    el.addClass("av-shape-pill");
+    return;
+  }
+  // Card/block sized squares carry a soft corner in both apps.
+  if (g.w >= 60 && g.h >= 60) el.addClass("av-shape-rounded");
 }
 
 // ---------------------------------------------------------------------------
 // Keynote slides
 // ---------------------------------------------------------------------------
 
-/** Creator Studio slide coordinate space (pt). */
+/** Creator Studio slide coordinate space — Keynote 16:9 logical canvas. */
 const SLIDE_W = 960;
 const SLIDE_H = 540;
+/** Full-size Keynote slide canvas: modern decks carry geometry in this space. */
+const SLIDE_W_LARGE = 1920;
+const SLIDE_H_LARGE = 1080;
 
 /**
  * Canvas slide: every drawable carries explicit geometry in the 960×540pt
@@ -607,17 +757,22 @@ async function emitSlide(
   type Placed = Drawable & { geometry: { x: number; y: number; w: number; h: number } };
   const positioned = slide.drawables.filter((d): d is Placed => d.k !== "skip" && "geometry" in d && d.geometry != null);
   if (positioned.length) {
+    // Decks are authored on either a 960×540 or a 1920×1080 canvas (Keynote's
+    // default slide size). Normalise per deck from the content extent — using
+    // a fixed 960 basis double-scales 1920-based decks and pushes every object
+    // off the slide.
+    const basis = slideBasis(positioned);
     const canvas = el.createDiv({ cls: "av-slide-canvas" });
     for (const d of positioned) {
       const g = d.geometry;
       const box = canvas.createDiv({ cls: "av-drawable" });
       box.setCssProps({
-        left: `${round1((g.x / SLIDE_W) * 100)}%`,
-        top: `${round1((g.y / SLIDE_H) * 100)}%`,
-        width: `${round1((g.w / SLIDE_W) * 100)}%`,
-        height: g.h > 0 ? `${round1((g.h / SLIDE_H) * 100)}%` : "auto",
+        left: `${round1((g.x / basis.w) * 100)}%`,
+        top: `${round1((g.y / basis.h) * 100)}%`,
+        width: `${round1((g.w / basis.w) * 100)}%`,
+        height: g.h > 0 ? `${round1((g.h / basis.h) * 100)}%` : "auto",
       });
-      await emitDrawableContent(box, d, pkg, strings, dark, 960);
+      await emitDrawableContent(box, d, pkg, strings, dark, basis.w);
     }
   } else {
     // Legacy fallback: placeholder flow rendering
@@ -631,6 +786,27 @@ async function emitSlide(
 
 function round1(v: number): number {
   return Math.round(v * 10) / 10;
+}
+
+/**
+ * Slide canvas size for one deck. Keynote authors on 960×540 or 1920×1080;
+ * pick the standard size that contains the deck's content extent (closest
+ * match with a margin), so relative positions stay intact.
+ */
+function slideBasis(placed: Array<{ geometry: { x: number; y: number; w: number; h: number } }>): { w: number; h: number } {
+  let maxRight = 0;
+  let maxBottom = 0;
+  for (const d of placed) {
+    const g = d.geometry;
+    maxRight = Math.max(maxRight, g.x + g.w);
+    maxBottom = Math.max(maxBottom, g.y + g.h);
+  }
+  const large = maxRight > SLIDE_W * 1.25 || maxBottom > SLIDE_H * 1.25;
+  return large ? { w: SLIDE_W_LARGE, h: SLIDE_H_LARGE } : { w: SLIDE_W, h: SLIDE_H };
+}
+
+function round2(v: number): number {
+  return Math.round(v * 100) / 100;
 }
 
 /** Canvas text scales with the card: convert pt values to container-query
@@ -665,17 +841,47 @@ async function emitDrawableContent(box: HTMLElement, d: Drawable, pkg: IworkPack
     case "shape": {
       applyCss(box, scaleBasis ? scaleCss(d.css ?? [], scaleBasis) : d.css ?? []);
       applyFillVisual(box, d.fill, (d.css ?? []).some((x) => x.p === "color"));
+      applyStrokeVisual(box, d.stroke, scaleBasis);
+      applyShapeRadius(box, d);
       if (d.paras.length) {
         const inner = box.createDiv({ cls: "av-shape-content" });
         await emitParas(inner, d.paras, pkg, strings, undefined, dark, scaleBasis);
       }
       return;
     }
-    case "group":
+    case "group": {
+      // Group children store coordinates relative to the group frame, so each
+      // child needs its own positioned box — flowing them stacks everything
+      // in the group's top-left corner.
+      const gw = d.geometry?.w ?? 0;
+      const gh = d.geometry?.h ?? 0;
       for (const child of d.children) {
-        await emitDrawableContent(box, child, pkg, strings, dark, scaleBasis);
+        const cg = child.k === "skip" ? undefined : child.geometry;
+        if (!cg || gw <= 0 || gh <= 0) {
+          await emitDrawableContent(box, child, pkg, strings, dark, scaleBasis);
+          continue;
+        }
+        const slot = box.createDiv({ cls: "av-group-child" });
+        // Group-local percentages of the group frame. A child with w/h = 0 is
+        // an auto-sized text run pinned at its anchor: give it the remaining
+        // width so the label lays out on one line instead of a 0-wide column.
+        // A child with no authored width is an auto-sized label (pill captions,
+        // icon labels): let it size to its text and centre it on the anchor
+        // horizontally, otherwise it wraps into a narrow column.
+        const autoSized = !(cg.w > 0);
+        const wPct = autoSized ? 0 : (cg.w / gw) * 100;
+        const hPct = cg.h > 0 ? (cg.h / gh) * 100 : 100;
+        slot.setCssProps({
+          left: `${round2((cg.x / gw) * 100)}%`,
+          top: `${round2((cg.y / gh) * 100)}%`,
+          width: autoSized ? "auto" : `${round2(wPct)}%`,
+          height: `${round2(hPct)}%`,
+        });
+        if (autoSized) slot.addClass("av-group-child-auto");
+        await emitDrawableContent(slot, child, pkg, strings, dark, scaleBasis);
       }
       return;
+    }
     case "skip":
       return;
   }

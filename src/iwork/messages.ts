@@ -205,6 +205,11 @@ const SPECS: Record<string, Spec> = {
     35: f("bottom_margin", "f32"),
   },
   "TP.FloatingDrawablesArchive": { 1: rep("page_groups", "msg", "TP.PageGroup") },
+  // Page-level z-order: EVERY drawable the page paints, in paint order. This is
+  // what surfaces objects that no text run anchors (Pages keeps loose shapes
+  // here instead of in the body's attachment table) — e.g. a decorative box
+  // that must appear on a later page than the paragraph flow.
+  "TP.DrawablesZOrderArchive": { 1: rep("drawables", "ref") },
   "TP.PageGroup": {
     1: f("page_index"),
     2: rep("background_drawables", "msg", "TP.DrawableEntry"),
@@ -290,6 +295,10 @@ const SPECS: Record<string, Spec> = {
     3: f("tiles", "msg", "TST.TileStorage"),
     4: f("stringTable", "ref"),
     5: f("styleTable", "ref"),
+    // Field 11 is a legacy/stub list (usually empty); the table's real format
+    // list — the one cell format ids index — lives in field 22.
+    11: f("formatTableLegacy", "ref"),
+    22: f("formatTable", "ref"),
     13: f("merge_region_map", "ref"),
     17: f("richTextPayloadTable", "ref"),
   },
@@ -327,7 +336,24 @@ const SPECS: Record<string, Spec> = {
     1: f("key"),
     3: f("string", "str"),
     4: f("reference", "ref"),
+    6: f("format", "msg", "TSK.FormatStructArchive"),
     9: f("richTextPayload", "ref"),
+  },
+  // Cell value formatting (TSK.FormatStructArchive). Numbers keeps the display
+  // format here — percent/currency/decimals — instead of in a separate table.
+  "TSK.FormatStructArchive": {
+    1: f("format_type"),
+    2: f("decimal_places"),
+    3: f("currency_code", "str"),
+    4: f("negative_style"),
+    5: f("show_thousands_separator", "bool"),
+    6: f("use_accounting_style", "bool"),
+    8: f("base"),
+    9: f("base_places"),
+    11: f("fraction_accuracy"),
+    14: f("date_time_format", "str"),
+    18: f("custom_format_string", "str"),
+    19: f("scale_factor", "f64"),
   },
   "TST.RichTextPayloadArchive": { 1: f("storage", "ref") },
   "TST.TableStyleNetworkArchive": {

@@ -65,8 +65,8 @@ export interface Geometry {
 export type Drawable =
   | { k: "image"; entry: string | null; width?: number; height?: number; pdf?: boolean; geometry?: Geometry }
   | { k: "table"; name?: string; rows: CellModel[][]; colWidths?: (number | undefined)[]; geometry?: Geometry }
-  | { k: "textbox"; paras: ParaModel[]; fill?: string; css?: CssDecl[]; geometry?: Geometry }
-  | { k: "shape"; paras: ParaModel[]; fill?: string; css?: CssDecl[]; geometry?: Geometry }
+  | { k: "textbox"; paras: ParaModel[]; fill?: string; stroke?: string; css?: CssDecl[]; geometry?: Geometry }
+  | { k: "shape"; paras: ParaModel[]; fill?: string; stroke?: string; css?: CssDecl[]; geometry?: Geometry }
   | { k: "group"; children: Drawable[]; geometry?: Geometry }
   | { k: "skip" };
 
@@ -99,13 +99,23 @@ export interface SheetModel {
 }
 
 /** One rendered page card: paras + anchored blocks + optional banner background. */
+export interface PageFloating {
+  drawable: Drawable;
+  /** Paragraph after which this positioned object is anchored. */
+  afterPara?: number;
+  /** Original drawable record, used to suppress duplicate attachment references. */
+  ref?: number;
+  /** Explicit document page index for floating master/page-group objects. */
+  pageIndex?: number;
+}
+
 export interface PagesDocModel {
   /** Body paragraphs in document order (flowing document, Pages-style). */
   paras: ParaModel[];
   /** Blocks anchored after a paragraph (tables/textboxes/images in flow). */
   blocks: Array<{ afterPara: number; drawable: Drawable }>;
-  /** Page-positioned drawables (geometry beyond the anchor point) — absolute layer. */
-  floating: Drawable[];
+  /** Positioned drawables outside the text flow. */
+  floating: PageFloating[];
   pageWidthPt?: number;
   pageHeightPt?: number;
   /** Document margins (pt). */
@@ -115,6 +125,11 @@ export interface PagesDocModel {
   marginBottomPt?: number;
   /** Page footer text (footer storage), repeated on every page. */
   footerText?: string;
+  /** Section-master objects: painted on EVERY page. Pages keeps them as
+   *  standalone drawables that no text run references (the author moved them
+   *  into the section master so they repeat), so they are collected by being
+   * unreferenced rather than by a parent link. */
+  repeating?: Drawable[];
 }
 
 const PARA_BREAK = /[\n\r\u2028\u2029]+$/;
@@ -469,24 +484,41 @@ export function storageToParas(pkg: IworkPackage, storage: IworkMsg | null): Par
     for (let i = 0; i < paraEntries.length; i++) {
       const start = Math.min(Math.max(paraEntries[i].pos, 0), total);
       const end = i + 1 < paraEntries.length ? Math.min(paraEntries[i + 1].pos, total) : total;
-      if (end > start) ranges.push({ start, end, ref: paraEntries[i].ref });
+      // Preserve zero-length ranges: consecutive paragraph entries represent
+      // deliberate blank paragraphs (Pages uses them for visual spacing/page layout).
+      if (end >= start) ranges.push({ start, end, ref: paraEntries[i].ref });
     }
   } else {
     ranges.push({ start: 0, end: total });
   }
 
+  let pendingBreak = false;
   for (const range of ranges) {
+    const rangeText = runes.slice(range.start, range.end).join("");
+    // Pages stores a manual page break as U+0005 at the end of the paragraph
+    // it follows (CONTROL_CHARS strips it later, so read it here).
+    const breaksAfter = rangeText.includes("\u0005");
+    const rangeAttachments = legacy
+      ? []
+      : attachments.filter((a) => a.pos >= range.start && (a.pos < range.end || (range.end === total && a.pos <= range.end)));
     const runs = legacy
       ? [{ k: "text", text: runes.slice(range.start, range.end).join("") } as Run]
-      : runsForRange(pkg, runes, range.start, range.end, charEntries, attachments, memo);
+      : runsForRange(pkg, runes, range.start, range.end, charEntries, rangeAttachments, memo);
     // The paragraph separator rune sits at the END of each range — strip it
-    // from the last text run; drop paragraphs that become empty.
+    // from the last text run. An empty paragraph is NOT dropped: Pages uses
+    // blank paragraphs as visual spacing, and they can carry formatting of
+    // their own (the cover's rule line under the subtitle is an empty
+    // paragraph with a bottom border).
     trimRunsTail(runs);
-    if (!runs.some((r) => (r.k === "text" ? r.text.length > 0 : true))) continue;
     const style = range.ref !== undefined ? resolveParaStyle(pkg, range.ref, memo) : { css: [] as CssDecl[], outline: undefined };
+    const hasContent = runs.some((r) => (r.k === "text" ? r.text.length > 0 : true));
+    if (!hasContent && !style.css.length) continue;
     const level = style.outline ?? 0;
     const tag: ParaTag = level >= 1 && level <= 6 ? (`h${level}` as ParaTag) : "p";
-    paras.push({ tag, css: style.css, runs });
+    const model2: ParaModel = { tag, css: style.css, runs };
+    if (pendingBreak) model2.pageBreakBefore = true;
+    pendingBreak = breaksAfter;
+    paras.push(model2);
   }
   return paras;
 }
@@ -580,6 +612,7 @@ export function buildDrawable(pkg: IworkPackage, ref: number): Drawable {
     // level (fill).
     const styleRef = msg.n === "TSWP.ShapeInfoArchive" ? refField(msgField(msg, "super"), "style") : undefined;
     const fill = styleRef !== undefined ? resolveShapeFill(pkg, styleRef) : undefined;
+    const stroke = styleRef !== undefined ? resolveShapeStroke(pkg, styleRef) : undefined;
     const textCss: CssDecl[] = [];
     if (styleRef !== undefined) {
       const styleRec = deref(pkg, styleRef);
@@ -590,10 +623,13 @@ export function buildDrawable(pkg: IworkPackage, ref: number): Drawable {
       }
     }
     const geometry = drawableGeometry(pkg, msg);
-    if (!hasText && fill === undefined && textCss.length === 0) return { k: "skip" };
+    if (!hasText && fill === undefined && stroke === undefined && textCss.length === 0) return { k: "skip" };
+    // A text box's own frame is not drawn in Keynote: the visible outline
+    // belongs to a separate decorative shape behind the text. Keeping the
+    // resolved (usually theme-default) stroke here draws black boxes.
     return hasText
       ? { k: "textbox", paras, fill, css: textCss.length ? textCss : undefined, geometry }
-      : { k: "shape", paras: [], fill, css: textCss.length ? textCss : undefined, geometry };
+      : { k: "shape", paras: [], fill, stroke, css: textCss.length ? textCss : undefined, geometry };
   }
 
   if (msg.n === "TSD.GroupArchive") {
@@ -626,7 +662,13 @@ export function buildTableModel(pkg: IworkPackage, modelRef: number): Drawable {
   const stringTable = ds ? tableList(pkg, refField(ds, "stringTable")) : [];
   const richTable = ds ? tableList(pkg, refField(ds, "richTextPayloadTable")) : [];
   const styleEntries = ds ? tableList(pkg, refField(ds, "styleTable")) : [];
-  const styles: StyleMaps = { fills: resolveCellFills(pkg, styleEntries), texts: resolveTextStyles(pkg, styleEntries) };
+  const styles: StyleMaps = {
+    fills: resolveCellFills(pkg, styleEntries),
+    texts: resolveTextStyles(pkg, styleEntries),
+    formats: resolveCellFormats(
+      [...tableList(pkg, refField(ds, "formatTable")), ...tableList(pkg, refField(ds, "styleTable"))],
+    ),
+  };
   // Table-default text (body_text_style) applies where a cell carries no
   // explicit text style id.
   const bodyTextRef = refField(tm, "body_text_style");
@@ -700,12 +742,32 @@ export function buildTableModel(pkg: IworkPackage, modelRef: number): Drawable {
   let last = visible.length - 1;
   while (last >= first && !used(last)) last--;
   if (last < first) {
-    // nothing anywhere — keep a single empty column for structure
+    // No cell had content (an empty grid): keep the table's full width so the
+    // visible structure survives instead of collapsing to one column.
     first = 0;
-    last = 0;
+    last = Math.max(0, visible.length - 1);
   }
+  // A table with dimensions but no stored cell records (a freshly inserted
+  // grid) still renders as an empty grid in Pages/Numbers — synthesise the rows
+  // so the visible structure survives.
+  if (!rows.length) {
+    const rowCount = numField(tm, "number_of_rows") ?? 0;
+    const synthCols = visible.length || (numField(tm, "number_of_columns") ?? 0);
+    for (let r = 0; r < rowCount; r++) {
+      rows.push(Array.from({ length: synthCols }, () => ({ empty: true })));
+    }
+  }
+
   const trimmed = rows.map((r) => r.slice(first, last + 1));
-  while (trimmed.length && trimmed[trimmed.length - 1].every((c) => c.empty)) trimmed.pop();
+  // Keep ONE trailing blank row when the document has any: the table's own
+  // grid includes that spacer row (visible in Pages/Numbers as an empty band
+  // under the last data row). Extra trailing blanks beyond one are noise.
+  let trailingBlanks = 0;
+  for (let i = trimmed.length - 1; i >= 0 && trimmed[i].every((c) => c.empty); i--) trailingBlanks++;
+  // An entirely empty grid keeps its full height (it is the visible table);
+  // only a table with data trims surplus blank rows down to one spacer.
+  const allBlank = trailingBlanks === trimmed.length;
+  if (!allBlank && trailingBlanks > 1) trimmed.splice(trimmed.length - (trailingBlanks - 1));
 
   const colWidths = widths
     ? (() => {
@@ -756,6 +818,39 @@ function resolveTextStyle(pkg: IworkPackage, msg: IworkMsg | null): CssDecl[] {
   if (align === 2) css.push({ p: "textAlign", v: "center" });
   if (align === 3) css.push({ p: "textAlign", v: "justify" });
   return css;
+}
+
+/** Shape stroke from its style chain. Keynote's default shape style carries a
+ *  black hairline; only the record with the highest override_count holds the
+ *  author's actual outline (or none at all), so read the topmost explicit
+ *  shape_properties and stop — never inherit the theme hairline. */
+function resolveShapeStroke(pkg: IworkPackage, styleRef: number): string | undefined {
+  let cur = deref(pkg, styleRef);
+  let best: IworkMsg | null = null;
+  let bestOverride = -1;
+  for (let depth = 0; cur && depth < 8; depth++) {
+    if (cur.n !== "TSWP.ShapeStyleArchive") break;
+    const tsd = msgField(cur, "super");
+    const props = msgField(tsd, "shape_properties");
+    if (props) {
+      const override = numField(cur, "override_count") ?? 0;
+      if (override > bestOverride) {
+        bestOverride = override;
+        best = props;
+      }
+    }
+    const tss = msgField(tsd, "super");
+    const parentRef = tss ? refField(tss, "parent") : undefined;
+    cur = parentRef !== undefined ? deref(pkg, parentRef) : null;
+  }
+  if (!best) return undefined;
+  // No explicit stroke in the authoring layer → the shape is unframed.
+  const stroke = msgField(best, "stroke");
+  if (!stroke) return undefined;
+  const color = colorToCss(msgField(stroke, "color"));
+  const width = numField(stroke, "width") ?? 0;
+  if (!color || width <= 0) return undefined;
+  return `${round2(width)}pt solid ${color}`;
 }
 
 /** Shape fill from its style chain: record(2025 TSWP) → super(TSD) →
@@ -863,9 +958,110 @@ function parseI16Array(bytes: Uint8Array): number[] {
 
 const APPLE_EPOCH_OFFSET = 978307200; // 2001-01-01T00:00:00Z in unix seconds
 
+/** Author-set display format for one cell (TST.ListEntry.format). */
+interface CellFormat {
+  /** numbers-parser FormatType: 256 decimal, 257 currency, 258 percent,
+   *  259 scientific, 260 text, 261 date, … */
+  type: number;
+  /** 253 (DECIMAL_PLACES_AUTO) means "as many as the value needs". */
+  decimals: number;
+  currency: string;
+  thousands: boolean;
+  accounting: boolean;
+  negativeStyle: number;
+}
+
 interface StyleMaps {
   fills: Map<number, string>;
   texts: Map<number, CssDecl[]>;
+  formats?: Map<number, CellFormat>;
+}
+
+/** Author display formats keyed by list-entry key (TST.ListEntry.format). */
+function resolveCellFormats(entries: IworkMsg[]): Map<number, CellFormat> {
+  const out = new Map<number, CellFormat>();
+  for (const entry of entries) {
+    const key = numField(entry, "key");
+    const fmt = msgField(entry, "format");
+    if (key === undefined || !fmt) continue;
+    out.set(key, {
+      type: numField(fmt, "format_type") ?? 256,
+      decimals: numField(fmt, "decimal_places") ?? 253,
+      currency: strField(fmt, "currency_code") ?? "",
+      thousands: fmt.f.show_thousands_separator === true,
+      accounting: fmt.f.use_accounting_style === true,
+      negativeStyle: numField(fmt, "negative_style") ?? 0,
+    });
+  }
+  return out;
+}
+
+/** Currency codes → glyphs, mirroring numbers-parser's table (the authoritative
+ *  reverse-engineering source for the Numbers archive). */
+const CURRENCY_SYMBOLS: Record<string, string> = {
+  AUD: "A$", BRL: "R$", CAD: "CA$", CNY: "CN¥", EUR: "€", GBP: "£",
+  HKD: "HK$", ILS: "₪", INR: "₹", JPY: "JP¥", KRW: "₩", MXN: "MX$",
+  NZD: "NZ$", THB: "฿", TWD: "NT$", USD: "$",
+};
+
+/** DECIMAL_PLACES_AUTO — the author left the小数位 automatic. */
+const DECIMAL_PLACES_AUTO = 253;
+
+/**
+ * Render a cell number the way Numbers does, using the cell's own format
+ * record when the table carries one and falling back to General otherwise.
+ * Percent cells store the raw ratio (0.482), so they scale by 100.
+ */
+function formatCellNumber(
+  v: number,
+  numFormatId: number,
+  currencyFormatId: number,
+  styles?: StyleMaps,
+): string {
+  const formats = styles?.formats;
+  if (!formats) return formatNumber(v);
+  const fmt =
+    (currencyFormatId >= 0 ? formats.get(currencyFormatId) : undefined) ??
+    (numFormatId >= 0 ? formats.get(numFormatId) : undefined);
+  if (!fmt) return formatNumber(v);
+
+  const percent = fmt.type === 258;
+  const currency = fmt.type === 257 || fmt.type === 274;
+  const scientific = fmt.type === 259;
+  let value = percent ? v * 100 : v;
+
+  let negativeWrap = false;
+  if (value < 0) {
+    if (fmt.negativeStyle === 1) value = -value;
+    else if (fmt.negativeStyle >= 2) {
+      value = -value;
+      negativeWrap = true;
+    }
+  }
+
+  let body: string;
+  if (scientific) {
+    body = value.toExponential(fmt.decimals >= DECIMAL_PLACES_AUTO ? undefined : fmt.decimals);
+  } else if (fmt.decimals >= DECIMAL_PLACES_AUTO) {
+    // Automatic precision: integers grouped, decimals trimmed to 6 places.
+    body = formatNumber(value);
+  } else {
+    body = value.toFixed(fmt.decimals);
+    if (fmt.thousands) {
+      const neg = body.startsWith("-");
+      const bare = neg ? body.slice(1) : body;
+      const [intPart, frac] = bare.split(".");
+      const grouped = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+      body = (neg ? "-" : "") + (frac !== undefined ? `${grouped}.${frac}` : grouped);
+    }
+  }
+  if (percent) body += "%";
+  if (currency) {
+    const symbol = CURRENCY_SYMBOLS[fmt.currency] ?? (fmt.currency ? `${fmt.currency} ` : "");
+    body = symbol + body;
+  }
+  if (negativeWrap) body = `(${body})`;
+  return body;
 }
 
 function parseCellRecord(
@@ -908,6 +1104,8 @@ function parseCellV5(
     let richId = -1;
     let styleId = -1;
     let textStyleId = -1;
+    let numFormatId = -1;
+    let currencyFormatId = -1;
     for (const bit of CELL_FLAG_BITS) {
       if (!(flags & bit)) continue;
       switch (bit) {
@@ -939,8 +1137,19 @@ function parseCellV5(
           textStyleId = readU32(buffer, p);
           p += 4;
           break;
+        // Display-format ids per numbers-parser's flag table: 0x2000 is the
+        // numeric format, 0x4000 the currency format (0x1000 is not a format —
+        // it is the suggestion id). Both index the table's format list.
+        case 0x2000:
+          numFormatId = readU32(buffer, p);
+          p += 4;
+          break;
+        case 0x4000:
+          currencyFormatId = readU32(buffer, p);
+          p += 4;
+          break;
         default:
-          p += 4; // style / format / formula ids — irrelevant for preview
+          p += 4; // style / formula ids — irrelevant for preview
           break;
       }
       if (p > buffer.length) return { empty: false, unknown: "?" };
@@ -953,7 +1162,12 @@ function parseCellV5(
         return { empty: true };
       case 2: // numberCellType
       case 10: // currency cell type (CURRENCY_CELL_TYPE — not in the enum)
-        return { empty: false, text: formatNumber(d128 ?? dbl ?? 0), fill, css };
+        return {
+          empty: false,
+          text: formatCellNumber(d128 ?? dbl ?? 0, numFormatId, currencyFormatId, styles),
+          fill,
+          css,
+        };
       case 3: { // textCellType
         const entry = stringTable.find((e) => (numField(e, "key") ?? -1) === stringId);
         return { empty: false, text: entry ? (strField(entry, "string") ?? "") : "", fill, css };
@@ -1016,9 +1230,19 @@ function formatDuration(totalSeconds: number): string {
   return parts.join(" ");
 }
 
+/** Numbers renders plain numbers with a thousands separator (2,000 / 50,000)
+ *  and keeps a bounded number of decimals. The file's per-cell format record
+ *  is not reachable from the parsed tables, so this is the app's default
+ *  General presentation rather than a per-cell format. */
 function formatNumber(v: number): string {
-  if (Number.isInteger(v)) return String(v);
-  return String(Math.round(v * 1e6) / 1e6);
+  if (!Number.isFinite(v)) return String(v);
+  const rounded = Math.round(v * 1e6) / 1e6;
+  const negative = rounded < 0;
+  const abs = Math.abs(rounded);
+  const [intPart, fracPart] = String(abs).split(".");
+  const grouped = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  const body = fracPart ? `${grouped}.${fracPart}` : grouped;
+  return negative ? `-${body}` : body;
 }
 
 /** Legacy (storage version 4) packed cell record — pre-BNC files only. */
@@ -1107,12 +1331,15 @@ export function buildPagesModel(pkg: IworkPackage): PagesDocModel {
   // means a page-positioned drawable; otherwise it's a block anchored at the
   // paragraph it sat in.
   const hoistedBlocks: Array<{ afterPara: number; drawable: Drawable }> = [];
-  const hoistedFloating: Drawable[] = [];
+  const hoistedFloating: PageFloating[] = [];
   const kept: ParaModel[] = [];
   let coverDone = false;
   // Poster brochures anchor the SAME banner image at every paragraph — Pages
   // stacks identical copies at one spot, showing one. Keep the first.
   const seenAnchors = new Set<string>();
+  // Same rule for page-positioned objects: they are anchored by several
+  // paragraphs but exist once, so dedupe by drawable record id.
+  const seenFloating = new Set<number>();
   for (const para of paras) {
     const rest: Run[] = [];
     const paraBlocks: Drawable[] = [];
@@ -1121,7 +1348,11 @@ export function buildPagesModel(pkg: IworkPackage): PagesDocModel {
         const d = run.drawable;
         const g = d.k === "skip" ? undefined : d.geometry;
         if (g && (Math.abs(g.x) > 4 || Math.abs(g.y) > 4)) {
-          hoistedFloating.push(d);
+          const sig = run.ref ?? -1;
+          if (sig < 0 || !seenFloating.has(sig)) {
+            if (sig >= 0) seenFloating.add(sig);
+            hoistedFloating.push({ drawable: d, afterPara: kept.length, ref: run.ref });
+          }
         } else {
           const sig = run.ref !== undefined
             ? `ref:${run.ref}`
@@ -1160,10 +1391,11 @@ export function buildPagesModel(pkg: IworkPackage): PagesDocModel {
     for (const d of paraBlocks) hoistedBlocks.push({ afterPara: after, drawable: d });
   }
 
-  const floating: Drawable[] = hoistedFloating;
+  const floating: PageFloating[] = hoistedFloating;
   const floatingRef = doc ? refField(doc, "floating_drawables") : undefined;
   const floatingMsg = floatingRef !== undefined ? deref(pkg, floatingRef) : null;
   for (const group of msgList(floatingMsg, "page_groups")) {
+    const pageIndex = numField(group, "page_index");
     const refs = [
       ...msgList(group, "drawables"),
       ...msgList(group, "foreground_drawables"),
@@ -1172,9 +1404,27 @@ export function buildPagesModel(pkg: IworkPackage): PagesDocModel {
     for (const entry of refs) {
       const drawableRef = refField(entry, "drawable");
       if (drawableRef === undefined) continue;
+      if (seenFloating.has(drawableRef)) continue;
       const drawable = buildDrawable(pkg, drawableRef);
-      if (drawable.k !== "skip") floating.push(drawable);
+      if (drawable.k === "skip") continue;
+      seenFloating.add(drawableRef);
+      floating.push({ drawable, pageIndex, ref: drawableRef });
     }
+  }
+
+  // Section-master objects (Pages: Arrange > Section Masters > Move Object to
+  // Section Master) repeat on every page. They are NOT anchored by any text run
+  // and nothing references them, so the reliable signal is "a drawable record
+  // that no other record points at".
+  const repeating: Drawable[] = [];
+  const referenced = collectReferencedIds(pkg);
+  for (const [id, rec] of pkg.records) {
+    if (rec.n !== "TSWP.ShapeInfoArchive" && rec.n !== "TSD.ImageArchive") continue;
+    if (referenced.has(id)) continue;
+    const drawable = buildDrawable(pkg, id);
+    if (drawable.k === "skip") continue;
+    if (!drawable.geometry) continue;
+    repeating.push(drawable);
   }
 
   // Page footer: the dedicated footer storage (kind 1) holds the running
@@ -1200,7 +1450,41 @@ export function buildPagesModel(pkg: IworkPackage): PagesDocModel {
     marginTopPt: doc ? numField(doc, "top_margin") : undefined,
     marginBottomPt: doc ? numField(doc, "bottom_margin") : undefined,
     footerText,
+    repeating: repeating.length ? repeating : undefined,
   };
+}
+
+/** Ids referenced by any record (varint fields, and field-1 refs inside
+ *  length-delimited sub-messages). Used to spot orphaned section-master
+ *  drawables that no anchor points at. */
+function collectReferencedIds(pkg: IworkPackage): Set<number> {
+  const seen = new Set<number>();
+  for (const rec of pkg.records.values()) {
+    if (!rec.raw) continue;
+    try {
+      const rd = new WireReader(rec.raw, rec.raw.length);
+      while (!rd.done) {
+        const tag = rd.uvarint();
+        const wt = tag % 8;
+        if (wt === 0) seen.add(rd.uvarint());
+        else if (wt === 2) {
+          const b = rd.bytes();
+          try {
+            const ir = new WireReader(b, b.length);
+            while (!ir.done) {
+              const t2 = ir.uvarint();
+              const n2 = Math.floor(t2 / 8), w2 = t2 % 8;
+              if (n2 === 1 && w2 === 0) seen.add(ir.uvarint());
+              else ir.skip(w2);
+            }
+          } catch { /* opaque */ }
+        } else if (wt === 1) rd.skip(1);
+        else if (wt === 5) rd.skip(5);
+        else break;
+      }
+    } catch { /* opaque */ }
+  }
+  return seen;
 }
 
 /** Largest run font size (pt) in a paragraph, from its resolved char styles. */
@@ -1236,7 +1520,7 @@ export function collectReachableIds(pkg: IworkPackage, rootId: number, out: numb
     const rd = new WireReader(rec.raw, rec.raw.length);
     while (!rd.done) {
       const tag = rd.uvarint();
-      const no = Math.floor(tag / 8), wt = tag % 8;
+      const wt = tag % 8;
       if (wt !== 2) {
         rd.skip(wt);
         continue;
@@ -1273,7 +1557,7 @@ function walkRefsTolerant(buf: Uint8Array, start: number, end: number, visit: (i
   while (!rd.done) {
     let tag: number;
     try { tag = rd.uvarint(); } catch { return; }
-    const no = Math.floor(tag / 8), wt = tag % 8;
+    const wt = tag % 8;
     try {
       if (wt === 2) {
         const b = rd.bytes();
