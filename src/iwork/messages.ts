@@ -290,6 +290,10 @@ const SPECS: Record<string, Spec> = {
     3: f("tiles", "msg", "TST.TileStorage"),
     4: f("stringTable", "ref"),
     5: f("styleTable", "ref"),
+    // Field 11 is a legacy/stub list (usually empty); the table's real format
+    // list — the one cell format ids index — lives in field 22.
+    11: f("formatTableLegacy", "ref"),
+    22: f("formatTable", "ref"),
     13: f("merge_region_map", "ref"),
     17: f("richTextPayloadTable", "ref"),
   },

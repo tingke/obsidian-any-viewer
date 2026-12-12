@@ -649,7 +649,13 @@ export function buildTableModel(pkg: IworkPackage, modelRef: number): Drawable {
   const stringTable = ds ? tableList(pkg, refField(ds, "stringTable")) : [];
   const richTable = ds ? tableList(pkg, refField(ds, "richTextPayloadTable")) : [];
   const styleEntries = ds ? tableList(pkg, refField(ds, "styleTable")) : [];
-  const styles: StyleMaps = { fills: resolveCellFills(pkg, styleEntries), texts: resolveTextStyles(pkg, styleEntries) };
+  const styles: StyleMaps = {
+    fills: resolveCellFills(pkg, styleEntries),
+    texts: resolveTextStyles(pkg, styleEntries),
+    formats: resolveCellFormats(
+      [...tableList(pkg, refField(ds, "formatTable")), ...tableList(pkg, refField(ds, "styleTable"))],
+    ),
+  };
   // Table-default text (body_text_style) applies where a cell carries no
   // explicit text style id.
   const bodyTextRef = refField(tm, "body_text_style");
@@ -924,9 +930,110 @@ function parseI16Array(bytes: Uint8Array): number[] {
 
 const APPLE_EPOCH_OFFSET = 978307200; // 2001-01-01T00:00:00Z in unix seconds
 
+/** Author-set display format for one cell (TST.ListEntry.format). */
+interface CellFormat {
+  /** numbers-parser FormatType: 256 decimal, 257 currency, 258 percent,
+   *  259 scientific, 260 text, 261 date, … */
+  type: number;
+  /** 253 (DECIMAL_PLACES_AUTO) means "as many as the value needs". */
+  decimals: number;
+  currency: string;
+  thousands: boolean;
+  accounting: boolean;
+  negativeStyle: number;
+}
+
 interface StyleMaps {
   fills: Map<number, string>;
   texts: Map<number, CssDecl[]>;
+  formats?: Map<number, CellFormat>;
+}
+
+/** Author display formats keyed by list-entry key (TST.ListEntry.format). */
+function resolveCellFormats(entries: IworkMsg[]): Map<number, CellFormat> {
+  const out = new Map<number, CellFormat>();
+  for (const entry of entries) {
+    const key = numField(entry, "key");
+    const fmt = msgField(entry, "format");
+    if (key === undefined || !fmt) continue;
+    out.set(key, {
+      type: numField(fmt, "format_type") ?? 256,
+      decimals: numField(fmt, "decimal_places") ?? 253,
+      currency: strField(fmt, "currency_code") ?? "",
+      thousands: fmt.f.show_thousands_separator === true,
+      accounting: fmt.f.use_accounting_style === true,
+      negativeStyle: numField(fmt, "negative_style") ?? 0,
+    });
+  }
+  return out;
+}
+
+/** Currency codes → glyphs, mirroring numbers-parser's table (the authoritative
+ *  reverse-engineering source for the Numbers archive). */
+const CURRENCY_SYMBOLS: Record<string, string> = {
+  AUD: "A$", BRL: "R$", CAD: "CA$", CNY: "CN¥", EUR: "€", GBP: "£",
+  HKD: "HK$", ILS: "₪", INR: "₹", JPY: "JP¥", KRW: "₩", MXN: "MX$",
+  NZD: "NZ$", THB: "฿", TWD: "NT$", USD: "$",
+};
+
+/** DECIMAL_PLACES_AUTO — the author left the小数位 automatic. */
+const DECIMAL_PLACES_AUTO = 253;
+
+/**
+ * Render a cell number the way Numbers does, using the cell's own format
+ * record when the table carries one and falling back to General otherwise.
+ * Percent cells store the raw ratio (0.482), so they scale by 100.
+ */
+function formatCellNumber(
+  v: number,
+  numFormatId: number,
+  currencyFormatId: number,
+  styles?: StyleMaps,
+): string {
+  const formats = styles?.formats;
+  if (!formats) return formatNumber(v);
+  const fmt =
+    (currencyFormatId >= 0 ? formats.get(currencyFormatId) : undefined) ??
+    (numFormatId >= 0 ? formats.get(numFormatId) : undefined);
+  if (!fmt) return formatNumber(v);
+
+  const percent = fmt.type === 258;
+  const currency = fmt.type === 257 || fmt.type === 274;
+  const scientific = fmt.type === 259;
+  let value = percent ? v * 100 : v;
+
+  let negativeWrap = false;
+  if (value < 0) {
+    if (fmt.negativeStyle === 1) value = -value;
+    else if (fmt.negativeStyle >= 2) {
+      value = -value;
+      negativeWrap = true;
+    }
+  }
+
+  let body: string;
+  if (scientific) {
+    body = value.toExponential(fmt.decimals >= DECIMAL_PLACES_AUTO ? undefined : fmt.decimals);
+  } else if (fmt.decimals >= DECIMAL_PLACES_AUTO) {
+    // Automatic precision: integers grouped, decimals trimmed to 6 places.
+    body = formatNumber(value);
+  } else {
+    body = value.toFixed(fmt.decimals);
+    if (fmt.thousands) {
+      const neg = body.startsWith("-");
+      const bare = neg ? body.slice(1) : body;
+      const [intPart, frac] = bare.split(".");
+      const grouped = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+      body = (neg ? "-" : "") + (frac !== undefined ? `${grouped}.${frac}` : grouped);
+    }
+  }
+  if (percent) body += "%";
+  if (currency) {
+    const symbol = CURRENCY_SYMBOLS[fmt.currency] ?? (fmt.currency ? `${fmt.currency} ` : "");
+    body = symbol + body;
+  }
+  if (negativeWrap) body = `(${body})`;
+  return body;
 }
 
 function parseCellRecord(
@@ -969,6 +1076,8 @@ function parseCellV5(
     let richId = -1;
     let styleId = -1;
     let textStyleId = -1;
+    let numFormatId = -1;
+    let currencyFormatId = -1;
     for (const bit of CELL_FLAG_BITS) {
       if (!(flags & bit)) continue;
       switch (bit) {
@@ -1000,8 +1109,19 @@ function parseCellV5(
           textStyleId = readU32(buffer, p);
           p += 4;
           break;
+        // Display-format ids per numbers-parser's flag table: 0x2000 is the
+        // numeric format, 0x4000 the currency format (0x1000 is not a format —
+        // it is the suggestion id). Both index the table's format list.
+        case 0x2000:
+          numFormatId = readU32(buffer, p);
+          p += 4;
+          break;
+        case 0x4000:
+          currencyFormatId = readU32(buffer, p);
+          p += 4;
+          break;
         default:
-          p += 4; // style / format / formula ids — irrelevant for preview
+          p += 4; // style / formula ids — irrelevant for preview
           break;
       }
       if (p > buffer.length) return { empty: false, unknown: "?" };
@@ -1014,7 +1134,12 @@ function parseCellV5(
         return { empty: true };
       case 2: // numberCellType
       case 10: // currency cell type (CURRENCY_CELL_TYPE — not in the enum)
-        return { empty: false, text: formatNumber(d128 ?? dbl ?? 0), fill, css };
+        return {
+          empty: false,
+          text: formatCellNumber(d128 ?? dbl ?? 0, numFormatId, currencyFormatId, styles),
+          fill,
+          css,
+        };
       case 3: { // textCellType
         const entry = stringTable.find((e) => (numField(e, "key") ?? -1) === stringId);
         return { empty: false, text: entry ? (strField(entry, "string") ?? "") : "", fill, css };
