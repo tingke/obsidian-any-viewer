@@ -6,9 +6,23 @@
 
 [English](README.md) | **中文**
 
-一个 Obsidian 插件：在笔记中**插入并预览任意类型的文件** —— Word、Excel、PowerPoint、HTML、CSV 等，无法预览的格式显示文件卡片，一键调用系统默认应用打开。
+一个 Obsidian 插件：在笔记中**插入并预览任意类型的文件** —— Word、Excel、PowerPoint、HTML、CSV 等，无法预览的格式显示文件卡片，一键调用系统默认应用打开。**宏文件 .xlsm 直接在 Obsidian 里看，不弹安全警告、不甩系统应用。**
 
 > 项目名 `obsidian-any-viewer`，插件 ID `any-viewer`。
+
+### 语法速览
+
+```md
+![[报表.xlsx|400]]            ← 宽 400px（xH 只调高 / WxH 双调；CSS 声明 |width:50% 亦可）
+![[演示.pptx#page=3~10]]      ← 只显示第 3–10 页
+![[报表.xlsx#Sheet2!A1:D10]]  ← 指定工作表 + 单元格区间
+![[文档.docx#结论]]           ← 从该标题起显示
+![[网页.html#hero]]           ← 只渲染该元素 / 定位
+![[纪要.txt#5:20]]            ← 行区间
+[[演示.pptx#page=3]]          ← 深链：点击开标签页并定位
+```
+
+完整语法表见下文「嵌入与宽高」「显示语法」两节；0.9 起标签页自带 PDF 阅读器式导航——**缩略图/目录侧栏（可拖宽）、分页跳转、Ctrl+滚轮缩放、全屏、复制本页链接**。
 
 ![片段语法演示](https://raw.githubusercontent.com/tingke/obsidian-any-viewer/main/promo/assets/demo-fragment.gif)
 
@@ -84,6 +98,7 @@
 | `![[报表.xlsx\|300]]` | 卡片宽度 300px，内容原始尺寸、内部滚动 |
 | `![[文档.docx\|x400]]` | 只调高度：400px 高 |
 | `![[文档.docx\|300x400]]` | 宽 300px + 高 400px |
+| `![[报表.xlsx\|width:50%]]` | CSS 声明尺寸（v0.9.1）：六属性 `width / min-width / max-width / height / min-height / max-height`，分号分隔多声明；数字写法恒赢（`\|300\|width:50%` 时 300 生效） |
 
 ### 显示语法（片段）
 
@@ -121,13 +136,15 @@
 
 ### 标签页视图
 
-点击库中的 `.docx/.xlsx/.xls/.csv/.tsv/.pptx/.html/.htm/.txt/.pages/.key/.numbers` 等文件，用全高视图打开预览——**内容顶格填满窗格，无外框**：
+点击库中的 `.docx/.xlsx/.xls/.csv/.tsv/.pptx/.html/.htm/.txt/.pages/.key/.numbers` 等文件，用全高视图打开预览——**内容顶格填满窗格，无外框**。0.9 把标签页升级成 PDF 阅读器级的阅读体验：顶部导航栏 + 左侧缩略图/目录侧栏（可拖宽）+ 连续缩放 + 复制本页链接：
 
 ![标签页填充](https://raw.githubusercontent.com/tingke/obsidian-any-viewer/main/promo/assets/static-tab-fill.png)
 
+- **导航工具栏**（v0.9，排版对标 PDF 阅读器）：**缩略图与目录合并为一个左侧栏**（下拉切换两种视图、可拖拽调宽、网格流式缩略图墙、滚动时目录自动跟随当前位置；电子表格标签页不设侧栏——工作表列表已在内容区的标签栏里），**分页跳转**（「N / M」纯数字输入框 + 上一页/下一页，滚动自动同步当前页），**缩放**（放大/缩小 + 下拉菜单中的适应宽度/适应高度带勾选锁定/实际大小，页面级 CSS 缩放，文字清晰不糊），**全屏**与**复制本页链接**（生成 `[[文件#page=N]]` 深链）；搜索、重新加载、系统应用打开、复制为 Markdown 也在导航栏右侧
+- **阅读快捷键**：`←` / `→`（或 PageUp/PageDown）翻页，`Home` / `End` 首页/末页，`+` / `-` 缩放，`0` 复位 100%，`F` 全屏——输入框与搜索条内不接管按键
 - **docx 大纲面板**：左侧 H1–H9 大纲树，点击跳章，可折叠
 - **预览内搜索**：`Ctrl/Cmd+F`（可在设置 → 快捷键中改绑）呼出搜索条，`Enter` / `Shift+Enter` 逐处跳转，`Esc` 关闭；docx / xlsx / pptx / txt / pages / keynote / numbers 支持
-- **阅读位置记忆**：关闭再打开，自动回到上次滚动位置（xlsx 还会恢复上次的工作表）
+- **阅读位置记忆**：关闭再打开，自动回到上次滚动位置（xlsx 还会恢复上次的工作表；v0.9 起同时恢复缩放比例）
 - **docx → Markdown**（v0.8）：标签页右上角「复制为 Markdown」（剪贴板，图片内联 base64）；命令面板「导出为 Markdown」写出 `.md` 文件到 docx 同目录（图片落盘为独立文件）
 
 ![预览内搜索](https://raw.githubusercontent.com/tingke/obsidian-any-viewer/main/promo/assets/demo-search.gif)

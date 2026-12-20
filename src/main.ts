@@ -49,6 +49,36 @@ export default class AnyViewerPlugin extends Plugin {
       },
     });
 
+    // v0.9 viewer navigation: thumbnail rail + page stepping as real commands
+    // (rebindable in Settings → Hotkeys; no default hotkey — official review).
+    this.addCommand({
+      id: "toggle-thumbnail-rail",
+      name: "切换侧边栏 (toggle sidebar)",
+      checkCallback: (checking: boolean) => {
+        const view = this.app.workspace.getActiveViewOfType(AnyViewerFileView);
+        // Sidebar needs content (pages or outline) — spreadsheet tabs expose
+        // zoom only, so the command stays unavailable there.
+        if (!view || !view.hasSidebar()) return false;
+        if (!checking) view.toggleThumbnails();
+        return true;
+      },
+    });
+    const pageCommand = (id: string, name: string, dir: 1 | -1) =>
+      this.addCommand({
+        id,
+        name,
+        // checkCallback runs TWICE (checking → acting): the availability test
+        // must be side-effect free, so paging happens only in the acting pass.
+        checkCallback: (checking: boolean) => {
+          const view = this.app.workspace.getActiveViewOfType(AnyViewerFileView);
+          if (!view || !view.hasPages()) return false;
+          if (!checking) view.stepPage(dir);
+          return true;
+        },
+      });
+    pageCommand("next-page", "下一页 (next page)", 1);
+    pageCommand("prev-page", "上一页 (previous page)", -1);
+
     // v0.8 D: docx → Markdown (副线功能补齐). Commands are active only when
     // the active file IS a docx (checkCallback); conversions run through the
     // lazy chunk and degrade to a notice on mobile.
@@ -238,8 +268,8 @@ export default class AnyViewerPlugin extends Plugin {
     };
   }
 
-  /** Record a tab view reading position; persists on a short debounce. */
-  noteReadingPosition(path: string, pos: { scroll: number; sheet?: string }): void {
+  /** Record a tab view reading position (+ v0.9 zoom); persists on a debounce. */
+  noteReadingPosition(path: string, pos: { scroll: number; sheet?: string; zoom?: number }): void {
     notePosition(this.readingPositions, path, pos);
     window.clearTimeout(this.positionPersistTimer);
     this.positionPersistTimer = window.setTimeout(() => void this.persistReadingPositions(), 3000);

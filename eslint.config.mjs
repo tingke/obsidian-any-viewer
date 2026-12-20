@@ -20,6 +20,8 @@ export default defineConfig(
 		'scripts/**',
 		'smoke.cjs',
 		'docs/**',
+		'local-tests/**',
+		'ppt/**',
 	]),
 	{
 		languageOptions: {

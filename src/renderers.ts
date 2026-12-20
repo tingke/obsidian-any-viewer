@@ -39,6 +39,9 @@ export function kindForExt(
 export interface RenderIntoOptions {
   /** Display width hint in px (from `![[file|300]]` / width attr). */
   widthHint?: number;
+  /** CSS declaration sizes (v0.9.1 Z3, `![[file|width:50%]]`) — embed only;
+   *  numeric aliases win and short-circuit these (v0.8 priority ruling). */
+  cssSizes?: import("./fragment").CssSizeDecls;
   /** Display height hint in px (from `![[file|300x200]]` / height attr). */
   heightHint?: number;
   /** Slide width for pptx rendering (px). */

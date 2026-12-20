@@ -27,7 +27,7 @@ esbuild.buildSync({
 
 let failures = 0;
 try {
-  const { parseFragment, formatCellRange, OPEN_END, splitLinkFragment } = require(outFile);
+  const { parseFragment, formatCellRange, OPEN_END, splitLinkFragment, parseCssSizeDecls } = require(outFile);
   const pages = (raw, kind = "pptx") => {
     const f = parseFragment(raw, kind);
     return f && f.type === "pages" ? [f.start, f.end] : null;
@@ -203,3 +203,30 @@ try {
   rmSync(outDir, { recursive: true, force: true });
 }
 process.exit(failures);
+
+// --- v0.9.1 Z3: CSS declaration size syntax (alias layer) ---
+const css = (raw) => {
+  const r = parseCssSizeDecls(raw);
+  return r ? r.decls.map((d) => `${d.prop}:${d.value}`).join(";") : null;
+};
+assert.equal(css("width:50%"), "width:50%");
+assert.equal(css("width: 50% ; min-width:300px"), "width:50%;min-width:300px");
+assert.equal(css("WIDTH:50%"), "width:50%"); // property case-insensitive
+assert.equal(css("min-height:2em;max-height:80vh;height:400px"), "min-height:2em;max-height:80vh;height:400px");
+assert.equal(css("width:calc(100% - 20px)"), "width:calc(100% - 20px)"); // simple math allowed
+assert.equal(css("width:-10px"), "width:-10px");
+// priority rule handled by the caller; parser itself is permissive here
+// rejections
+assert.equal(css("width:300"), null); // bare number — numeric syntax owns it
+assert.equal(css("width:"), null);
+assert.equal(css("width"), null);
+assert.equal(css("color:red"), null); // property whitelist
+assert.equal(css("width:50%;color:red"), null);
+assert.equal(css("width:url(x)"), null);
+assert.equal(css("width:expression(alert(1))"), null);
+assert.equal(css("width:var(--x)"), null);
+assert.equal(css('width:"50%"'), null);
+assert.equal(css("width:50%;oops"), null); // malformed chunk rejects the alias
+assert.equal(css(""), null);
+assert.equal(css("300"), null); // numeric aliases never enter this parser
+console.log("css size decls: all assertions passed");

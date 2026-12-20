@@ -66,8 +66,29 @@ type Dict = {
   mdCopied: (name: string) => string;
   mdExported: (name: string) => string;
   mdFailed: (msg: string) => string;
+  // v0.9 viewer navigation bar (thumbnails / page jump / zoom / fullscreen)
+  navThumbnails: string;
+  navCloseThumbnails: string;
+  navPrevPage: string;
+  navNextPage: string;
+  navPageInput: string;
+  navPageOf: (n: number, total: number) => string;
+  navZoomIn: string;
+  navZoomOut: string;
+  navFitWidth: string;
+  navFitHeight: string;
+  navActualSize: string;
+  navFullscreen: string;
+  navExitFullscreen: string;
+  navCopyPageLink: string;
+  navSideMenu: string;
+  navZoomMenu: string;
+  navOutline: string;
+  navFollowCurrent: string;
+  navResizeSidebar: string;
+  sizeNoteSlow: string;
+  sizeNoteOpenTab: string;
   // tab view outline (v0.6 M1) and in-document search (v0.6 M2)
-  outlineTitle: string;
   searchPlaceholder: string;
   searchToggle: string;
   searchPrev: string;
@@ -175,7 +196,27 @@ const zh: Dict = {
   mdCopied: (name) => `Any Viewer：${name} 已复制为 Markdown`,
   mdExported: (name) => `Any Viewer：已导出 ${name}`,
   mdFailed: (msg) => `Any Viewer：转换失败 - ${msg}`,
-  outlineTitle: "大纲",
+  navThumbnails: "缩略图",
+  navCloseThumbnails: "关闭缩略图",
+  navPrevPage: "上一页",
+  navNextPage: "下一页",
+  navPageInput: "跳转到页",
+  navPageOf: (n, total) => `第 ${n} / ${total} 页`,
+  navZoomIn: "放大",
+  navZoomOut: "缩小",
+  navFitWidth: "适应宽度",
+  navFitHeight: "适应高度",
+  navActualSize: "实际大小",
+  navFullscreen: "全屏",
+  navExitFullscreen: "退出全屏",
+  navCopyPageLink: "复制本页链接",
+  navSideMenu: "侧栏选项",
+  navZoomMenu: "缩放选项",
+  navOutline: "目录",
+  navFollowCurrent: "显示当前所在目录",
+  navResizeSidebar: "拖动调整侧栏宽度",
+  sizeNoteSlow: "文件较大，嵌入渲染可能较慢",
+  sizeNoteOpenTab: "在标签页中打开",
   searchPlaceholder: "查找…",
   searchToggle: "搜索",
   searchPrev: "上一处 (Shift+Enter)",
@@ -280,7 +321,27 @@ const en: Dict = {
   mdCopied: (name) => `Any Viewer: ${name} copied as Markdown`,
   mdExported: (name) => `Any Viewer: exported ${name}`,
   mdFailed: (msg) => `Any Viewer: conversion failed - ${msg}`,
-  outlineTitle: "Outline",
+  navThumbnails: "Thumbnails",
+  navCloseThumbnails: "Close thumbnails",
+  navPrevPage: "Previous page",
+  navNextPage: "Next page",
+  navPageInput: "Go to page",
+  navPageOf: (n, total) => `Page ${n} of ${total}`,
+  navZoomIn: "Zoom in",
+  navZoomOut: "Zoom out",
+  navFitWidth: "Fit width",
+  navFitHeight: "Fit height",
+  navActualSize: "Actual size",
+  navFullscreen: "Fullscreen",
+  navExitFullscreen: "Exit fullscreen",
+  navCopyPageLink: "Copy link to this page",
+  navSideMenu: "Sidebar options",
+  navZoomMenu: "Zoom options",
+  navOutline: "Outline",
+  navFollowCurrent: "Show current outline position",
+  navResizeSidebar: "Drag to resize sidebar",
+  sizeNoteSlow: "Large file — embedding may be slow",
+  sizeNoteOpenTab: "Open in a tab",
   searchPlaceholder: "Find…",
   searchToggle: "Search",
   searchPrev: "Previous match (Shift+Enter)",

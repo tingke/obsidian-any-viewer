@@ -43,7 +43,11 @@ export async function renderPptx(
   const w = Math.max(320, Math.min(1600, Math.round(width) || 960));
   const h = Math.max(180, Math.round(height) || Math.round((w * 9) / 16));
   const viewer = lib.init(wrap, { width: w, height: h });
-  viewer.preview(data);
+  // v0.9.1 实测回归: preview() returns a Promise that resolves once ALL slides
+  // exist. Not awaiting let renderPptx return before the first slide was in
+  // the DOM, so createViewerNav measured 0 zoom targets → the whole navbar
+  // (zoom / page / sidebar) never mounted for pptx tabs.
+  await viewer.preview(data);
 
   const range = opts?.pageRange;
   const locatePage = opts?.locatePage;

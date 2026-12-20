@@ -2,7 +2,8 @@ import { MarkdownPostProcessorContext, MarkdownView, Notice, TFile, getIcon } fr
 import AnyViewerPlugin from "./main";
 import { buildFileCard } from "./card";
 import { addHeaderAction } from "./chrome";
-import { OPEN_END, formatCellRange, parseFragment } from "./fragment";
+import { OPEN_END, formatCellRange, parseCssSizeDecls, parseFragment } from "./fragment";
+import type { CssSizeDecls } from "./fragment";
 import type { ParsedFragment } from "./fragment";
 import { EMPTY_DATA, getRenderer, kindForExt, type RenderContext, type RenderIntoOptions, type RenderKind } from "./renderers";
 import { hasNativeExtension, isNativeExt, openFileExternally, openFileWithFragment, resolveByBasename } from "./util";
@@ -15,6 +16,14 @@ export type { RenderIntoOptions } from "./renderers";
 
 /** Hard cap for one renderer.run — a hung parse must not block the queue. */
 const RENDER_TIMEOUT_MS = 20_000;
+
+/**
+ * Embed size pre-check threshold (v0.9.1 Z4): files above this size show an
+ * explicit "this may be slow — open in a tab instead" hint BEFORE the render
+ * starts, so a big attachment never reads as a frozen pane. The render itself
+ * is NOT blocked. Tune here; one constant, one place (task doc Z4).
+ */
+const EMBED_LARGE_FILE_BYTES = 5_000_000;
 
 /**
  * Grace window for queue cancellation (v0.7 R1): a queued embed whose host has
@@ -130,6 +139,12 @@ export async function renderFileInto(plugin: AnyViewerPlugin, host: HTMLElement,
 
   const stage = host.createDiv({ cls: "any-viewer-stage" });
   stage.setAttribute("aria-live", "polite");
+  // v0.9.1 Z3: CSS declaration sizes go onto the stage container (verbatim
+  // values; explicit height wins over auto-fit by feeding the height path
+  // below). Tab views never receive cssSizes — the syntax is embed-only.
+  for (const d of opts.cssSizes?.decls ?? []) {
+    stage.setCssProps({ [d.prop]: d.value });
+  }
   // HTML embeds get the source/reading toggle in the header (v0.6 T3.1); the
   // tab view carries the same toggle in its pane toolbar (view.ts).
   if (kind === "html" && opts.showHeader !== false) {
@@ -175,6 +190,21 @@ export async function renderFileInto(plugin: AnyViewerPlugin, host: HTMLElement,
 
   const loading = stage.createDiv({ cls: "any-viewer-loading", text: T.loading });
   stage.setAttribute("aria-busy", "true");
+  // Z4: explicit degradation hint for large embeds — appears BEFORE the heavy
+  // parse (no kind dispatch; size is a generic property), disappears when the
+  // render settles. Render proceeds regardless; tabs/deep links never show it.
+  let sizeNote: HTMLElement | null = null;
+  if (file.stat.size > EMBED_LARGE_FILE_BYTES) {
+    sizeNote = host.createDiv({ cls: "any-viewer-size-note" });
+    sizeNote.createSpan({ cls: "any-viewer-size-note-text", text: T.sizeNoteSlow });
+    const openBtn = sizeNote.createEl("button", {
+      cls: "any-viewer-size-note-open",
+      text: T.sizeNoteOpenTab,
+      attr: { type: "button" },
+    });
+    openBtn.addEventListener("click", () => void openFileWithFragment(app, file, frag));
+    host.insertBefore(sizeNote, stage);
+  }
   // Flicker fix (v0.8 user feedback): re-takeover after Obsidian rebuilds a
   // note's sections (tab switch back, scrolling in windowed reading mode)
   // re-runs every embed — the `empty()` + spinner phase flashes white on an
@@ -208,6 +238,7 @@ export async function renderFileInto(plugin: AnyViewerPlugin, host: HTMLElement,
     // note reload / pane re-render (test-note-v0.7.md TC-37).
     if (err instanceof RenderCancelledError) {
       loading.remove();
+      sizeNote?.remove();
       return;
     }
     console.error("[Any Viewer] render failed:", err);
@@ -228,6 +259,7 @@ export async function renderFileInto(plugin: AnyViewerPlugin, host: HTMLElement,
   }
   // Keep the spinner through the queued wait and the parse itself.
   loading.remove();
+  sizeNote?.remove();
   stage.setAttribute("aria-busy", "false");
   // Mark the host as rendered: a later rebuild of this note (tab switch back,
   // windowed reading re-entry) renders quietly instead of flashing a spinner.
@@ -474,23 +506,41 @@ export class EmbedRenderer {
     if (Number.isFinite(wAttr) && wAttr > 0) widthHint = wAttr;
     if (Number.isFinite(hAttr) && hAttr > 0) heightHint = hAttr;
     const alias = (span.getAttribute("alt") ?? "").trim();
+    let cssSizes: CssSizeDecls | undefined;
     const onlyHeight = /^x(\d+)$/.exec(alias);
     const std = /^(\d+)(?:x(\d+))?$/.exec(alias);
+    // numeric head + declaration tail ("300|width:50%") — numeric wins, the
+    // declarations are dropped (v0.8 已钉的优先级裁决)
+    const mixed = /^(\d+)(?:x(\d+))?\|(.+)$/.exec(alias);
     if (onlyHeight) {
       heightHint ??= parseInt(onlyHeight[1], 10);
     } else if (std) {
       widthHint ??= parseInt(std[1], 10);
       if (std[2]) heightHint ??= parseInt(std[2], 10);
+    } else if (mixed) {
+      widthHint ??= parseInt(mixed[1], 10);
+      if (mixed[2]) heightHint ??= parseInt(mixed[2], 10);
+    } else {
+      // no numeric alias → the CSS declaration form owns the slot
+      cssSizes = parseCssSizeDecls(alias) ?? undefined;
+      if (alias && !cssSizes && alias.includes(":")) {
+        console.warn(`[Any Viewer] unparsable size alias "${alias}" — ignoring`);
+      }
+      // 显式 height 恒赢 auto-fit（0.7 R2 先例）：px 高度声明喂给 heightHint
+      const hPx = /^height:\s*(\d+(?:\.\d+)?)px$/i.exec(alias.replace(/\s+/g, ""));
+      if (hPx) heightHint ??= parseFloat(hPx[1]);
     }
 
-    this.takeoverWhenReady(span, file, kind, widthHint, heightHint, frag);
+    this.takeoverWhenReady(span, file, kind, widthHint, heightHint, frag, cssSizes);
   }
 
   /** Wait for Obsidian to finish resolving the embed, then take over. */
-  private takeoverWhenReady(span: HTMLElement, file: TFile, kind: RenderKind, widthHint?: number, heightHint?: number, frag?: ParsedFragment): void {
+  private takeoverWhenReady(span: HTMLElement, file: TFile, kind: RenderKind, widthHint?: number, heightHint?: number, frag?: ParsedFragment, cssSizes?: CssSizeDecls): void {
     const resolved = () => span.classList.contains("is-loaded") || span.childElementCount > 0;
     if (resolved()) {
-      this.takeover(span, file, kind, widthHint, heightHint, frag);
+      // Pass cssSizes on the fast path too — a synchronous Obsidian resolve
+      // took this branch and silently dropped |width:50% / |height:120px.
+      this.takeover(span, file, kind, widthHint, heightHint, frag, cssSizes);
       return;
     }
 
@@ -504,7 +554,7 @@ export class EmbedRenderer {
       // reading mode detaches/reattaches whole sections while scrolling, and
       // the span keeps its any-viewer-done flag — skipping here would leave
       // the chip permanent once the section comes back.
-      this.takeover(span, file, kind, widthHint, heightHint, frag);
+      this.takeover(span, file, kind, widthHint, heightHint, frag, cssSizes);
     };
 
     const observer = new MutationObserver(() => {
@@ -516,7 +566,7 @@ export class EmbedRenderer {
   }
 
   /** Replace the span content with our rendering; re-apply if Obsidian rewrites it. */
-  private takeover(span: HTMLElement, file: TFile, kind: RenderKind, widthHint?: number, heightHint?: number, frag?: ParsedFragment): void {
+  private takeover(span: HTMLElement, file: TFile, kind: RenderKind, widthHint?: number, heightHint?: number, frag?: ParsedFragment, cssSizes?: CssSizeDecls): void {
     const s = this.plugin.settings;
 
     const render = () => {
@@ -526,10 +576,20 @@ export class EmbedRenderer {
         // size the OUTER embed span so the card (border/background) shrinks too
         span.addClass("has-width");
         span.style.width = `${widthHint}px`;
+      } else if (cssSizes?.decls.some((d) => d.prop === "width" || d.prop === "min-width")) {
+        // CSS-declaration widths size the outer span too (same card-shrink
+        // behaviour as the numeric form) — v0.9.1 Z3.
+        span.addClass("has-width");
+        for (const d of cssSizes.decls) {
+          if (d.prop === "width" || d.prop === "min-width" || d.prop === "max-width") {
+            span.setCssProps({ [d.prop]: d.value });
+          }
+        }
       }
       void renderFileInto(this.plugin, frame, file, kind, {
         widthHint,
         heightHint,
+        cssSizes,
         maxHeight: s.embedMaxHeight,
         showHeader: s.showEmbedHeader,
         allowScripts: s.htmlAllowScripts,

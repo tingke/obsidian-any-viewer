@@ -1,6 +1,7 @@
 declare module "pptx-preview" {
   export interface PptxViewer {
-    preview(data: ArrayBuffer): void;
+    /** Resolves once every slide has been rendered into the DOM. */
+    preview(data: ArrayBuffer): Promise<unknown>;
   }
   export interface PptxInitOptions {
     width?: number;

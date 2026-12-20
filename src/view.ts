@@ -6,14 +6,18 @@ import type { ParsedFragment } from "./fragment";
 import type { ReadingPosition } from "./positions";
 import { getRenderer, kindForExt, RenderKind } from "./renderers";
 import { createSearchBar, type SearchBarController } from "./search";
+import { createViewerNav, type ViewerNavController } from "./navigator";
 import { copyDocxAsMarkdown } from "./docx-md-actions";
-import { ANY_VIEW_TYPE, openFileExternally, takePendingFragment } from "./util";
+import { ANY_VIEW_TYPE, linktextFor, openFileExternally, takePendingFragment } from "./util";
 
 // View type id lives in util.ts (shared with openFileWithFragment there);
 // re-exported for the existing import sites.
 /** Below this scroll offset a saved position counts as "at the top" — no
  *  resume prompt (opening at the top IS the remembered position). */
 const RESUME_BAR_MIN_SCROLL = 150;
+
+/** Kinds whose fragment grammar accepts `#page=N` (deep links carry it). */
+const PAGE_FRAGMENT_KINDS = new Set<RenderKind>(["docx", "pptx", "keynote"]);
 export { ANY_VIEW_TYPE };
 
 /** Full-pane view for office/html files opened from the file explorer. */
@@ -45,6 +49,11 @@ export class AnyViewerFileView extends FileView {
   /** Floating resume prompt (v0.8 视频-网站式续读) + its auto-hide timer. */
   private resumeBar: HTMLElement | null = null;
   private resumeBarTimer?: number;
+  /** Viewer navigation bar (v0.9): sidebar / page jump / zoom / fullscreen. */
+  private nav?: ViewerNavController;
+  /** Sidebar width from the drag grip — session-scoped, shared across renders
+   *  and files in this view (v0.9.1 参考原生 PDF 阅读器的记忆行为). */
+  private sideWidth = 224;
 
   constructor(leaf: WorkspaceLeaf, plugin: AnyViewerPlugin) {
     super(leaf);
@@ -82,7 +91,94 @@ export class AnyViewerFileView extends FileView {
         ev.preventDefault();
         this.search.open();
       }
+      if (this.handleNavKey(ev)) ev.preventDefault();
     });
+  }
+
+  /**
+   * Reader keyboard shortcuts (v0.9): plain arrows page / zoom the way a PDF
+   * reader does, `0` resets, `F` toggles fullscreen. Guarded hard so typing —
+   * in the search field, the page box, or any control — is never hijacked.
+   */
+  private handleNavKey(ev: KeyboardEvent): boolean {
+    if (!this.nav) return false;
+    if (ev.metaKey || ev.ctrlKey || ev.altKey) return false;
+    const target = ev.target as HTMLElement | null;
+    // Never steal keys from editable surfaces (search input, page field, …).
+    if (target && target.closest("input, textarea, select, [contenteditable='true']")) return false;
+    if (this.search?.isOpen()) return false;
+    // Only when the keystroke belongs to THIS pane: the active-view check in
+    // the window listener is still true while the user is typing in a sidebar
+    // or the file explorer, and a bare letter key must not react there.
+    const focused = target && target !== document.body ? target : document.activeElement;
+    if (focused instanceof HTMLElement && focused !== document.body && !this.contentEl.contains(focused)) return false;
+    // Paging keys only where paging exists: on a long txt / sheet, arrows,
+    // Home and End must keep their native scrolling behaviour.
+    const paged = this.nav.hasPages();
+    if (paged && (ev.key === "ArrowLeft" || ev.key === "PageUp")) {
+      this.stepPage(-1);
+      return true;
+    }
+    if (paged && (ev.key === "ArrowRight" || ev.key === "PageDown")) {
+      this.stepPage(1);
+      return true;
+    }
+    if (paged && ev.key === "Home") {
+      this.nav.goToPage(1);
+      return true;
+    }
+    if (paged && ev.key === "End") {
+      this.nav.goToPage(Number.MAX_SAFE_INTEGER);
+      return true;
+    }
+    if (ev.key === "0") {
+      this.nav.setZoom(1);
+      return true;
+    }
+    if (ev.key === "+" || ev.key === "=") {
+      this.nav.zoomStep(1);
+      return true;
+    }
+    if (ev.key === "-") {
+      this.nav.zoomStep(-1);
+      return true;
+    }
+    // Letter keys need a second confirmation: any content-free focus (pane
+    // chrome, tab header) must not turn typing into commands.
+    if (ev.key.toLowerCase() === "f" && this.contentEl.contains(document.activeElement)) {
+      this.nav.toggleFullscreen();
+      return true;
+    }
+    return false;
+  }
+
+  /** Whether this file rendered a navigation bar — drives the toggle command. */
+  hasNav(): boolean {
+    return !!this.nav;
+  }
+
+  /** Whether the current file exposes paged navigation (thumbnail rail). */
+  hasPages(): boolean {
+    return this.nav?.hasPages() ?? false;
+  }
+
+  /** Whether the sidebar has anything to show (pages or outline entries).
+   *  Sheet-like kinds (xlsx / Numbers) expose zoom only — no rail. */
+  hasSidebar(): boolean {
+    return !!this.nav && (this.nav.hasPages() || this.nav.hasOutline());
+  }
+
+  /**
+   * Show/hide the thumbnail rail without reaching for the toolbar (command
+   * entry point, rebindable in Settings → Hotkeys).
+   */
+  toggleThumbnails(): void {
+    this.nav?.toggleSide();
+  }
+
+  /** Step one page (no-op when the kind has no pages). */
+  stepPage(dir: 1 | -1): void {
+    this.nav?.stepPage(dir, true);
   }
 
   /** Whether the in-document search bar exists for the current file. */
@@ -155,6 +251,12 @@ export class AnyViewerFileView extends FileView {
     // copy-as-Markdown action exists once per pane; visible for docx only
     this.actCopyMd?.setAttribute("aria-label", paneT.copyAsMarkdown);
     this.actCopyMd?.toggleClass("any-viewer-hidden", ext !== "docx");
+    // v0.9.2 反馈 ④: these functions moved INTO the navbar — the pane action
+    // bar copies stay for the card kind only (no navbar there).
+    const navbarOwnsActions = kind !== "card";
+    this.actSystemApp?.toggleClass("any-viewer-hidden", navbarOwnsActions);
+    this.actReload?.toggleClass("any-viewer-hidden", navbarOwnsActions);
+    this.actCopyMd?.toggleClass("any-viewer-hidden", navbarOwnsActions || ext !== "docx");
 
     // Close before emptying: a pending debounce would re-highlight the fresh
     // stage with a stale query. Same-file re-renders carry query/open state.
@@ -170,6 +272,10 @@ export class AnyViewerFileView extends FileView {
     // listeners here instead of letting them ride until the pane closes.
     this.detachStageListeners?.();
     this.detachStageListeners = undefined;
+
+    // The navbar lives inside contentEl, which is about to be emptied.
+    this.nav?.destroy();
+    this.nav = undefined;
 
     this.contentEl.empty();
     this.contentEl.addClass("any-viewer-view");
@@ -194,7 +300,8 @@ export class AnyViewerFileView extends FileView {
         else this.search.open();
       });
     }
-    this.searchAction?.toggleClass("any-viewer-hidden", !searchSupported);
+    // search toggle lives in the navbar now — never show the pane-bar copy
+    this.searchAction?.toggleClass("any-viewer-hidden", true);
 
     // HTML tab: source/reading toggle lives in the pane action bar (top-right,
     // next to "open with system app" — no header since M4). Added lazily once
@@ -210,7 +317,7 @@ export class AnyViewerFileView extends FileView {
       this.htmlAction.setAttribute("aria-label", this.htmlSourceMode ? T.viewReading : T.viewSource);
     }
     // the action persists on the pane — hide it while a non-html file shows
-    this.htmlAction?.toggleClass("any-viewer-hidden", kind !== "html");
+    this.htmlAction?.toggleClass("any-viewer-hidden", true);
 
     const body = this.contentEl.createDiv({ cls: "any-viewer-view-body" });
     const frame = body.createDiv({ cls: "any-viewer-view-frame" });
@@ -257,14 +364,88 @@ export class AnyViewerFileView extends FileView {
       this.search.open();
     }
 
+    // v0.9 navigation bar: thumbnails / page jump / zoom / fullscreen. Mounted
+    // AFTER content exists (page counts come from the rendered DOM) and BEFORE
+    // the reading-position restore, so zoom is re-applied first and the saved
+    // scrollTop (recorded at that zoom) still lands on the same spot.
+    // Deep links pass `mem === undefined` — locate wins over remembered state.
+    let navArmed = false;
+    this.nav = createViewerNav({
+      kind,
+      stage,
+      host: this.contentEl,
+      anchor: body,
+      T: t(s),
+      // 目录 mode entries (docx headings / Pages h1-h6) — built from the SAME
+      // rendered stage the thumbnails come from, so both rail modes share
+      // data. Sheet-like kinds (xlsx / Numbers) opt out entirely: sheet names
+      // already live in the tab bar, so neither rail mode applies there.
+      outline: () => getRenderer(kind).buildOutline?.(stage) ?? [],
+      initialSideWidth: this.sideWidth,
+      onSideWidthChange: (width) => {
+        this.sideWidth = width;
+      },
+      // Pane-header functions moved into the navbar (v0.9.2 反馈 ④, 图3):
+      // search / reload / open-with-system-app / copy-as-markdown.
+      actions: [
+        ...(searchSupported
+          ? [{
+              id: "search",
+              icon: "search",
+              label: t(s).searchToggle,
+              onClick: () => {
+                if (!this.search) return;
+                if (this.search.isOpen()) this.search.close();
+                else this.search.open();
+              },
+            }]
+          : []),
+        // html reading/source toggle joins the navbar too (v0.9 反馈 ④) — the
+        // toggle re-renders the view, so the icon/label here is fresh per render
+        ...(kind === "html"
+          ? [{
+              id: "view-source",
+              icon: this.htmlSourceMode ? "book-open" : "code",
+              label: this.htmlSourceMode ? t(s).viewReading : t(s).viewSource,
+              onClick: () => {
+                this.htmlSourceMode = !this.htmlSourceMode;
+                if (this.file) void this.render(this.file);
+              },
+            }]
+          : []),
+        { id: "reload", icon: "refresh-cw", label: paneT.reload, onClick: () => void this.render(file) },
+        { id: "external", icon: "external-link", label: paneT.openWithSystemApp, onClick: () => openFileExternally(this.plugin, file) },
+        ...(ext === "docx"
+          ? [{ id: "copy-md", icon: "copy", label: paneT.copyAsMarkdown, onClick: () => void copyDocxAsMarkdown(this.plugin, file) }]
+          : []),
+      ],
+      // Deep-link builder: only paged kinds with a page grammar get the action
+      // (docx/pptx/keynote share `#page=N`; Pages flow docs and sheets do not).
+      linkToPage: PAGE_FRAGMENT_KINDS.has(kind)
+        ? (page: number) => `[[${linktextFor(this.app, file, file.path)}#page=${page}]]`
+        : undefined,
+      onChange: (state) => {
+        if (!navArmed) return; // initial restore must not overwrite the memory
+        const surface = getRenderer(kind).scrollSurface?.(stage) ?? stage;
+        this.plugin.noteReadingPosition(file.path, { scroll: surface.scrollTop, zoom: state.zoom });
+      },
+    }) ?? undefined;
+    // Zoom only: the page follows the restored scroll, so nothing jumps.
+    // Deep-link opens anchor at the top so locate + zoom don't drift (Z2.4).
+    this.nav?.restore({ zoom: mem?.zoom }, !!this.pendingLocate);
+    navArmed = true;
+
     // Re-run an open search when a sheet switch rebuilds the stage content,
     // and record reading positions while scrolling — both via explicit
     // per-render teardown (register() would hold the cleanup until view
     // close while the stage dies on the next render).
     const teardown: Array<() => void> = [];
-    if (kind === "sheet") {
+    if (kind === "sheet" || kind === "numbers") {
       const onContentReplaced = () => {
         if (this.search?.isOpen()) this.search.rerun();
+        // A sheet switch rebuilds the stage content — re-read the page count
+        // and re-sync the toolbar against the new table.
+        this.nav?.refresh();
       };
       stage.addEventListener("any-viewer-content-replaced", onContentReplaced);
       teardown.push(() => stage.removeEventListener("any-viewer-content-replaced", onContentReplaced));
@@ -286,8 +467,10 @@ export class AnyViewerFileView extends FileView {
       }
     }
     teardown.push(this.trackReadingPosition(kind, stage, file, this.pendingLocate ? Date.now() + 1500 : 0));
-    // Sidebar outline (v0.6 M1) — docx headings; other kinds have no hook.
-    this.renderOutlinePanel(kind, stage);
+    teardown.push(() => {
+      this.nav?.destroy();
+      this.nav = undefined;
+    });
     this.detachStageListeners = () => {
       for (const fn of teardown) fn();
     };
@@ -344,53 +527,6 @@ export class AnyViewerFileView extends FileView {
     this.resumeBar?.remove();
     this.resumeBar = null;
     window.clearTimeout(this.resumeBarTimer);
-  }
-
-  /** Build the docx outline sidebar; no-op for kinds without a hook/entries. */
-  private renderOutlinePanel(kind: RenderKind, stage: HTMLElement): void {
-    const renderer = getRenderer(kind);
-    if (!renderer.buildOutline) return;
-    const entries = renderer.buildOutline(stage);
-    if (!entries.length) return;
-    const body = this.contentEl.querySelector<HTMLElement>(".any-viewer-view-body");
-    if (!body) return;
-    body.addClass("has-outline");
-
-    const T = t(this.plugin.settings);
-    const aside = body.createDiv({ cls: "any-viewer-outline" });
-    body.insertBefore(aside, body.firstChild);
-    const head = aside.createDiv({ cls: "any-viewer-outline-head" });
-    head.createSpan({ cls: "any-viewer-outline-title", text: T.outlineTitle });
-    const toggle = head.createEl("button", {
-      cls: "clickable-icon any-viewer-outline-toggle",
-      attr: { "aria-label": T.outlineTitle },
-    });
-    toggle.appendChild(getIcon("chevrons-left") as unknown as HTMLElement);
-    toggle.addEventListener("click", () => aside.toggleClass("is-collapsed", !aside.hasClass("is-collapsed")));
-
-    const list = aside.createDiv({ cls: "any-viewer-outline-list" });
-    for (const entry of entries) {
-      // indent by heading level via classes (levels clamp to 1–9)
-      const item = list.createDiv({ cls: `any-viewer-outline-item is-lvl-${Math.min(Math.max(entry.level, 1), 9)}` });
-      item.createSpan({ cls: "any-viewer-outline-text", text: entry.text });
-      if (entry.page) item.createSpan({ cls: "any-viewer-outline-page", text: String(entry.page) });
-      // Keyboard-reachable (v0.6.1 T9): role+tabindex+Enter/Space, same pattern
-      // as the embed header title (embed.ts). The visible text spans already
-      // give screen readers the label, so no aria-label here.
-      const jump = () => {
-        list.querySelectorAll(".is-active").forEach((el) => el.removeClass("is-active"));
-        item.addClass("is-active");
-        entry.target.scrollIntoView({ block: "start" });
-      };
-      item.setAttribute("role", "button");
-      item.setAttribute("tabindex", "0");
-      item.addEventListener("click", jump);
-      item.addEventListener("keydown", (ev: KeyboardEvent) => {
-        if (ev.key !== "Enter" && ev.key !== " ") return;
-        ev.preventDefault();
-        jump();
-      });
-    }
   }
 
   /** Apply a remembered reading position (fragment-free tab open only). */

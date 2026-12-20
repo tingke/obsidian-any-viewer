@@ -18,5 +18,8 @@ promo/*
 
 # accidental local install target of the lint toolchain (see scripts/lint-obsidian.mjs hint)
 .lint-tools/
+# local marketing/lab material (xhs cards, slide decks) — generated artifacts
+local-tests/
+ppt/
 .agents
 skills-lock.json

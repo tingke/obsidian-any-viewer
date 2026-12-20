@@ -152,6 +152,10 @@ export function createSearchBar(resolveRoot: () => HTMLElement | null, T: Dict):
     const mark = marks[current];
     mark.addClass(CURRENT_CLASS);
     mark.scrollIntoView({ block: "center" });
+    // Announce the jump (FR 122246: 搜索命中应更新大纲高亮) — the navigator
+    // listens on the stage and re-highlights the outline for the new position,
+    // even when the follow-current toggle is off.
+    mark.dispatchEvent(new CustomEvent("any-viewer-search-jump", { bubbles: true }));
     updateCount();
   };
 

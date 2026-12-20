@@ -212,3 +212,54 @@ export function parseFragment(raw: string, kind: RenderKind): ParsedFragment | n
 
   return null; // "card", "iwork", and unparsed fragments
 }
+
+// ---------------------------------------------------------------------------
+// CSS declaration size syntax (v0.9.1 Z3 — the alias layer, `|` before `#`)
+// ---------------------------------------------------------------------------
+
+/** Whitelisted CSS size properties the alias syntax accepts. */
+const CSS_SIZE_PROPS = new Set([
+  "width", "min-width", "max-width",
+  "height", "min-height", "max-height",
+]);
+
+/**
+ * Value guard: numbers + units + simple math only. Anything that could carry
+ * side effects (quotes, braces, `url(`, `expression`, `@`, `var(`, attribute
+ * chars) is rejected — the declarations end up as inline styles on the stage.
+ */
+const CSS_VALUE_SAFE = /^[-\d.,%\s()+*/a-z]*$/i;
+const CSS_VALUE_BANNED = /(url|expression|var|attr|calc|image|element|image-set)\s*\(|[{}"'@!;]|\/\*|<|>/i;
+
+export interface CssSizeDecls {
+  /** Property order preserved for deterministic style application. */
+  decls: Array<{ prop: string; value: string }>;
+}
+
+/**
+ * Parse a size-alias string like `width:50%;min-width:300px` (the `|` alias
+ * slot of `![[file|…]]`). Returns null when nothing valid is found. NOT part
+ * of the `#fragment` grammar — this is the alias/size layer that 0.5's numeric
+ * `|W / xH / WxH` lives in; numeric aliases short-circuit before this runs.
+ */
+export function parseCssSizeDecls(alias: string): CssSizeDecls | null {
+  const raw = alias.trim();
+  if (!raw || !raw.includes(":")) return null;
+  const decls: Array<{ prop: string; value: string }> = [];
+  for (const part of raw.split(";")) {
+    const chunk = part.trim();
+    if (!chunk) continue;
+    const colon = chunk.indexOf(":");
+    if (colon <= 0) return null; // a malformed chunk rejects the whole alias
+    const prop = chunk.slice(0, colon).trim().toLowerCase();
+    const value = chunk.slice(colon + 1).trim();
+    if (!CSS_SIZE_PROPS.has(prop)) return null;
+    if (!value || value.length > 64) return null;
+    if (!CSS_VALUE_SAFE.test(value) || CSS_VALUE_BANNED.test(value)) return null;
+    // A bare number without a unit is not a CSS length — reject (the numeric
+    // alias syntax owns bare numbers; `width:300` must be written `300px`).
+    if (/^-?\d+(\.\d+)?$/.test(value)) return null;
+    decls.push({ prop, value });
+  }
+  return decls.length ? { decls } : null;
+}

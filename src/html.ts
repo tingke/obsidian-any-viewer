@@ -214,7 +214,21 @@ export async function renderHtmlFrame(
       "ro.observe(document.documentElement);if(document.body)ro.observe(document.body);}",
       'window.addEventListener("message",function(ev){var d=ev.data||{};',
       'if(d.type==="any-viewer-html-scroll"&&d.id){var el=document.getElementById(d.id);',
-      'if(el)el.scrollIntoView({block:"start"});}});',
+      'if(el)el.scrollIntoView({block:"start"});}',
+      // v0.9 zoom: scale the whole document, then re-measure. CSS `zoom` on
+      // the <iframe> ELEMENT would only resize its box — the frame's document
+      // is a separate realm (sandboxed, deliberately no same-origin), so the
+      // factor has to be applied inside, one message at a time.
+      'if(d.type==="any-viewer-html-zoom"&&typeof d.zoom==="number"){',
+      'document.documentElement.style.zoom=String(d.zoom);send();}});',
+      // v0.9.1 实测: wheel events do NOT bubble out of a cross-origin (sandboxed,
+      // opaque origin) iframe — the navigator's wheel listener on the stage never
+      // saw Ctrl+wheel over HTML content. Forward the modified gesture instead
+      // (plain wheel keeps its native scroll untouched).
+      'window.addEventListener("wheel",function(e){',
+      'if(!(e.ctrlKey||e.metaKey))return;e.preventDefault();',
+      'parent.postMessage({type:"any-viewer-html-wheel",deltaY:e.deltaY,deltaMode:e.deltaMode},"*");',
+      '},{passive:false});',
       "send();",
       "})();",
     ].join("");
@@ -232,10 +246,17 @@ export async function renderHtmlFrame(
   // and useless for validation.
   const onMessage = (ev: MessageEvent) => {
     if (ev.source !== frame.contentWindow) return;
+    const d = ev.data as { type?: string; height?: number; deltaY?: number; deltaMode?: number } | null;
+    // v0.9.1: Ctrl/Cmd+wheel inside the sandboxed HTML document is forwarded
+    // here (wheel does not bubble across the opaque-origin boundary). Re-emit
+    // as a DOM event on the frame so the navigator can drive its zoom path.
+    if (d && d.type === "any-viewer-html-wheel") {
+      frame.dispatchEvent(new CustomEvent("any-viewer-html-wheel", { detail: { deltaY: d.deltaY, deltaMode: d.deltaMode } }));
+      return;
+    }
     // an explicit height hint always wins (embed size syntax / tab viewport),
     // matching the pre-postMessage behavior
     if (opts.height) return;
-    const d = ev.data as { type?: string; height?: number } | null;
     if (!d || d.type !== "any-viewer-html-size") return;
     const h = Number(d.height);
     if (!Number.isFinite(h) || h <= 0) return;

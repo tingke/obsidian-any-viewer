@@ -6,11 +6,23 @@
 
 **English** | [中文](README.zh.md)
 
-An Obsidian plugin to **insert and preview any file type** inside your notes — Word, Excel, PowerPoint, HTML, CSV and more. Unsupported formats get a neat file card that opens with the system default app.
+An Obsidian plugin to **insert and preview any file type** inside your notes — Word, Excel, PowerPoint, HTML, CSV and more. Unsupported formats get a neat file card that opens with the system default app. **Macro-enabled .xlsm workbooks open right here — no security warning, no hand-off to a system app.**
 
 > Package name `obsidian-any-viewer`, plugin ID `any-viewer`.
 
-![Fragment syntax demo](https://raw.githubusercontent.com/tingke/obsidian-any-viewer/main/promo/assets/demo-fragment.gif)
+### Syntax cheat sheet
+
+```md
+![[report.xlsx|400]]            ← width 400px (xH height-only / WxH both; or CSS |width:50%)
+![[deck.pptx#page=3~10]]        ← only slides 3–10
+![[book.xlsx#Sheet2!A1:D10]]    ← worksheet + cell range
+![[report.docx#Conclusion]]     ← from that heading to the end
+![[page.html#hero]]             ← render/scroll to that element
+![[notes.txt#5:20]]             ← line range
+[[deck.pptx#page=3]]            ← deep link: opens a tab and locates it
+```
+
+Full tables below under "Embeds & sizing" and "Display syntax (fragments)". Since 0.9 every tab ships PDF-reader-style navigation — **a thumbnail/outline sidebar (drag-resizable), page jump, Ctrl+wheel zoom, fullscreen and copy-page-link**.
 
 ## ✨ What's new in v0.6
 
@@ -83,6 +95,7 @@ Write `![[filename.ext]]` in a note to preview it inline:
 | `![[report.xlsx\|300]]` | Card sized to 300px wide; content keeps natural size and scrolls inside |
 | `![[doc.docx\|x400]]` | Height only: 400px tall |
 | `![[doc.docx\|300x400]]` | 300px wide + 400px tall |
+| `![[report.xlsx\|width:50%]]` | CSS declaration sizes (v0.9.1): `width / min-width / max-width / height / min-height / max-height`, semicolon-separated; numeric syntax always wins (`\|300\|width:50%` applies 300) |
 
 ### Display syntax (fragments)
 
@@ -132,13 +145,15 @@ plugins). Works when "Detect all file extensions" is off, too.
 
 ### Tab view
 
-Clicking supported files (`.docx/.xlsx/.xls/.csv/.tsv/.pptx/.html/.htm/.../.txt/.pages/.key/.numbers`) in the explorer opens them in a full-height preview pane — **edge-to-edge, no card border**:
+Clicking supported files (`.docx/.xlsx/.xls/.csv/.tsv/.pptx/.html/.htm/.../.txt/.pages/.key/.numbers`) in the explorer opens them in a full-height preview pane — **edge-to-edge, no card border**. 0.9 turns the tab into a PDF-reader-grade reading surface: top navigation bar, thumbnail/outline sidebar (drag-resizable), continuous zoom and copy-page-link:
 
 ![Tab fill](https://raw.githubusercontent.com/tingke/obsidian-any-viewer/main/promo/assets/static-tab-fill.png)
 
+- **Navigation toolbar** (v0.9, laid out like PDF readers): **thumbnails AND outline merged into one sidebar** (switch views from the toolbar dropdown, drag to resize, a reflowing thumbnail wall, outline auto-follows your reading position; not on spreadsheet tabs — their sheet list already lives in the tab bar), **page jump** (a plain editable "N / M" field + prev/next, synced while scrolling), **zoom** (in / out buttons plus a dropdown with checkmarked fit-width / fit-height that stays locked across pane resizes, actual size — page-level CSS zoom so text stays crisp), **fullscreen**, and **copy page link** (builds a `[[file#page=N]]` deep link); search, reload, open-with-system-app and copy-as-markdown live on the navbar's right side
+- **Reader shortcuts**: `←` / `→` (or PageUp/PageDown) page through, `Home` / `End` jump to the first/last page, `+` / `-` zoom, `0` resets to 100%, `F` toggles fullscreen — never intercepted while typing in an input or the search bar
 - **docx outline panel**: H1–H9 tree on the left, click to jump, collapsible
 - **In-document search**: `Ctrl/Cmd+F` (rebindable in Settings → Hotkeys) opens the search bar; `Enter` / `Shift+Enter` to jump between matches, `Esc` to close; supported for docx / xlsx / pptx / txt / pages / keynote / numbers
-- **Reading position memory**: close and reopen — the view scrolls back to where you left off (xlsx also restores the last active worksheet)
+- **Reading position memory**: close and reopen — the view scrolls back to where you left off (xlsx also restores the last active worksheet; v0.9 also restores the zoom level)
 - **docx → Markdown** (v0.8): copy the converted Markdown to your clipboard (pane action) or export it as a `.md` file next to the docx with images landed as separate files (command palette). Headings, lists, tables (GFM) and bold survive the conversion
 
 ![In-document search](https://raw.githubusercontent.com/tingke/obsidian-any-viewer/main/promo/assets/demo-search.gif)
